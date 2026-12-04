@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 5
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 6
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 6: Titelbild mit Demo (Ball spielt von allein), Menue per Joystick: Tempo, Ton; Tasten T/P/C
 ; Stufe 4: Steine zerstoeren (Achsen getrennt: erst X, dann Y; Treffer macht den Schritt rueckgaengig
 ;          und kehrt diese Achse um), Punkte je Reihe 7/7/5/5/3/3/1/1, HUD-Punktestand
 ; Assembler: pasmo --tapbas
@@ -84,6 +85,16 @@ spd         equ VARS+0xC0   ; Tempostufe 0..3
 balhits     equ VARS+0xC1   ; Schlaegertreffer mit diesem Ball (bis 12)
 pprev       equ VARS+0xC3   ; Taste P vorher
 hidirty     equ VARS+0xC5   ; Rekord neu zeichnen
+tempo       equ VARS+0xC6   ; 0 Langsam, 1 Normal, 2 Schnell
+vol         equ VARS+0xC7   ; Ton 0..5 (0 = aus)
+svol        equ VARS+0xC8   ; letzte Lautstaerke > 0 (fuer Taste T)
+msel        equ VARS+0xC9   ; Menuezeile 0 = Tempo, 1 = Ton
+mprev       equ VARS+0xCA   ; Joystick vorher (Menue)
+tprev       equ VARS+0xCB   ; Taste T vorher
+dcnt        equ VARS+0xCC   ; Demo: Bilder bis zum Start
+dhit        equ VARS+0xCD   ; Demo: Schlaegertreffer (wechselt die Zielstelle)
+pbattr      equ VARS+0xCE   ; Attribut fuer Grossschrift
+bigbuf      equ VARS+0x100  ; 4 Kacheln fuer Grossschrift (32 Bytes)
 
 BRICK_Y0    equ 40          ; BRICK_ROW0 * 8
 BRICK_Y1    equ 103         ; letzte Pixelzeile der Steine
@@ -91,6 +102,7 @@ BRICK_Y1    equ 103         ; letzte Pixelzeile der Steine
 AUTOPLAY    equ 0           ; 1 = Testbau: Schlaeger folgt dem Ball, Auto-Start
 NOBRICKS    equ 0           ; 1 = Testbau: Ball fliegt durch die Steine
 SPEEDUP     equ 1           ; 0 = Testbau: Balltempo bleibt konstant
+TITLE       equ 1           ; 0 = Testbau: direkt ins Spiel (ohne Titelbild)
 LIVES_START equ 3
 EVT_LEVEL   equ 1
 EVT_OVER    equ 2
@@ -166,6 +178,21 @@ start:
         ld (balhits),a
         ld (pprev),a
         ld (hidirty),a
+        ld (msel),a
+        ld (tprev),a
+        ld (dcnt),a
+        ld (dhit),a
+        ld a,1
+        ld (tempo),a            ; Normal
+        ld a,3
+        ld (vol),a
+        ld (svol),a
+        ld a,0x1F
+        ld (mprev),a
+        if TITLE
+        ld a,3                  ; Titelbild mit Demo
+        ld (gstate),a
+        endif
         ld a,LIVES_START
         ld (lives),a
         ld a,BRICK_ROWS*BRICK_COLS
@@ -182,7 +209,23 @@ mwait:  halt
         jr z,mwait
         ld a,(gstate)
         or a
-        jr nz,m_frozen
+        jr z,m_play
+        cp 3
+        jr z,m_title
+        call keys               ; Pause / Spielende: Bild bleibt stehen (kein Umschalten)
+        call frozen_logic
+        jr main
+m_title:                        ; Titelbild: Demo laeuft, Joystick bedient das Menue
+        call flip
+        call keys
+        call menu_input
+        ld a,(gstate)
+        cp 3
+        jr nz,main              ; Spiel gestartet
+        call frame_logic
+        call events
+        jr main
+m_play:
         call flip
         call keys
         ld a,(gstate)
@@ -190,10 +233,6 @@ mwait:  halt
         jr nz,main              ; gerade pausiert
         call frame_logic
         call events
-        jr main
-m_frozen:                       ; Pause / Spielende: Bild bleibt stehen (kein Umschalten)
-        call keys
-        call frozen_logic
         jr main
 
 ; ---- Interrupt: nur Bildzaehler ----
@@ -218,7 +257,39 @@ flip:
 ; ---- Tasten: C = Farbraum, P = Pause ----
 keys:
         call key_c
+        call key_t
         jp key_p
+
+; Taste T: Ton aus/an (merkt sich die letzte Lautstaerke)
+key_t:
+        ld a,0xFB
+        in a,(0xFE)
+        cpl
+        and 0x10
+        ld b,a
+        ld a,(tprev)
+        ld c,a
+        ld a,b
+        ld (tprev),a
+        or a
+        ret z
+        ld a,c
+        or a
+        ret nz
+        ld a,(vol)
+        or a
+        jr z,kt_on
+        ld (svol),a
+        xor a
+        ld (vol),a
+        jr kt_done
+kt_on:  ld a,(svol)
+        ld (vol),a
+kt_done:
+        ld a,(gstate)
+        cp 3
+        ret nz
+        jp menu_refresh
 
 key_c:
         ld a,0xFE
@@ -372,6 +443,9 @@ draw_screen:
         ld bc,0x0300
         ld a,(at_cur)
         call fill
+        ld a,(gstate)
+        cp 3
+        jr z,ds_hudt            ; Titelbild: nur Rekord im Kopf
         ld hl,s_punkte
         ld b,0
         ld c,0
@@ -382,6 +456,7 @@ draw_screen:
         ld c,12
         ld a,(at_cur+1)
         call print_str
+ds_hudt:
         ld hl,s_rekord
         ld b,0
         ld c,20
@@ -394,11 +469,19 @@ draw_screen:
         ld bc,28
         ld a,(at_cur+11)
         call fill
+        ld a,(gstate)
+        cp 3
+        jr z,ds_noscore
         call print_score
-        call print_hi
         call print_lives
+ds_noscore:
+        call print_hi
         call draw_walls
-        jp draw_bricks
+        call draw_bricks
+        ld a,(gstate)
+        cp 3
+        ret nz
+        jp title_overlay
 
 ; HL = Ziel, BC = Laenge, A = Wert
 fill:
@@ -585,7 +668,14 @@ db_skip:
 ; Joystick 1 lesen, Position mit Beschleunigung aendern, in den verdeckten
 ; Puffer zeichnen (alte Position dieses Puffers loeschen)
 frame_logic:
+        ld a,(gstate)
+        cp 3
+        jr z,fl_demo
         call read_input
+        jr fl_inp
+fl_demo:
+        call demo_pad
+fl_inp:
         if AUTOPLAY
         call autoplay
         endif
@@ -764,8 +854,19 @@ mask_right: db 0x00,0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xFE
 ball_update:
         ld a,(bstate)
         or a
-        jr nz,bu_fly
+        jp nz,bu_fly
         call bu_follow
+        ld a,(gstate)
+        cp 3
+        jr nz,bu_real
+        ld hl,dcnt              ; Demo: nach 40 Bildern von allein starten
+        inc (hl)
+        ld a,(hl)
+        cp 40
+        ret c
+        ld (hl),0
+        jr bu_launch
+bu_real:
         if AUTOPLAY
         ld a,(autocnt)
         inc a
@@ -796,12 +897,41 @@ bu_launch:
         ld a,(launchdir)
         xor 1
         ld (launchdir),a
-        ld hl,BALL_VX
-        jr nz,bu_vx
-        ld hl,0x10000-BALL_VX
-bu_vx:  ld (vx_l),hl
-        ld hl,0x10000-BALL_VY
-        ld (vy_l),hl
+        ld e,5*4                ; Zone 5: nach rechts oben
+        jr nz,bu_lz
+        ld e,2*4                ; Zone 2: nach links oben
+bu_lz:  ld a,(tempo)
+        add a,a
+        add a,a                 ; Stufe 0 des gewaehlten Tempos
+        call tier_ptr
+        jp load_vec
+
+; A = Stufe (0..11), E = Byteversatz -> HL = Eintrag in zone_tab
+tier_ptr:
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld d,0
+        add hl,de
+        ld de,zone_tab
+        add hl,de
+        ret
+
+; HL -> vx, vy (je 8.8)
+load_vec:
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        inc hl
+        ld (vx_l),de
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        ld (vy_l),de
         ret
 
 bu_follow:
@@ -926,30 +1056,20 @@ bu_spd: ld a,(spd)
         jr nc,bu_spdn
         ld a,c
         ld (spd),a
-bu_spdn:
-        ld a,(spd)              ; Tabelle je Stufe: 32 Bytes
-        add a,a
-        add a,a
-        add a,a
-        add a,a
-        add a,a
-        add a,b
-        ld e,a
-        else
-        ld e,b
         endif
-        ld d,0
-        ld hl,zone_tab
-        add hl,de
-        ld e,(hl)
-        inc hl
-        ld d,(hl)
-        inc hl
-        ld (vx_l),de
-        ld e,(hl)
-        inc hl
-        ld d,(hl)
-        ld (vy_l),de
+bu_spdn:
+        ld a,(tempo)            ; Stufe = Tempo*4 + Tempostufe
+        add a,a
+        add a,a
+        if SPEEDUP
+        ld hl,spd
+        add a,(hl)
+        endif
+        ld e,b
+        call tier_ptr
+        call load_vec
+        ld hl,dhit
+        inc (hl)                ; Demo: Zielstelle wechselt
         ld a,BALL_Y0            ; Ball auf den Schlaeger setzen
         ld (by_h),a
         xor a
@@ -1243,6 +1363,9 @@ eb_one:
 ; A = Punkte (BCD) addieren
 add_score:
         ld b,a
+        ld a,(gstate)
+        cp 3
+        ret z                   ; Demo zaehlt nicht
         ld a,(scorel)
         add a,b
         daa
@@ -1271,6 +1394,9 @@ as_new: ld a,(scorel)
 
 ; Punktestand (und neuer Rekord) in beide Puffer zeichnen
 score_both:
+        ld a,(gstate)
+        cp 3
+        ret z                   ; Titelbild: kein Punktestand im Kopf
         ld a,0x40
         ld (dbase),a
         ld a,0x58
@@ -1384,6 +1510,9 @@ text_both:
 ; ===========================================================================
 ; Ball unten raus: ein Leben weniger, Tempo zuruecksetzen
 lose_life:
+        ld a,(gstate)
+        cp 3
+        ret z                   ; Demo: kein Leben verloren
         ld a,(lives)
         dec a
         ld (lives),a
@@ -1418,6 +1547,10 @@ events:
         ld hl,s_again
         ld b,16
         ld c,5
+        call text_both
+        ld hl,s_menu
+        ld b,18
+        ld c,11
         jp text_both
 ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf den Schlaeger
         call refill_bricks
@@ -1442,6 +1575,15 @@ frozen_logic:
         ld a,(gstate)
         cp 2
         ret z
+        ld a,0x7F               ; Taste M (Bit 2): zurueck zum Titelbild
+        in a,(0xFE)
+        cpl
+        and 4
+        jr z,fz_fire
+        ld a,0x1F
+        ld (mprev),a            ; gehaltene Tasten starten nichts
+        jr to_title
+fz_fire:
         ld a,0xEF
         in a,(0xFE)
         cpl
@@ -1456,6 +1598,19 @@ frozen_logic:
         ld a,c
         or a
         ret nz
+        jr new_game
+to_title:
+        ld a,3
+        ld (gstate),a
+        xor a
+        ld (bstate),a
+        ld (spd),a
+        ld (balhits),a
+        ld (evt),a
+        ld (dcnt),a
+        call refill_bricks
+        jp draw_all
+
 new_game:
         ld a,LIVES_START
         ld (lives),a
@@ -1472,6 +1627,309 @@ new_game:
         call refill_bricks
         jp draw_all
 
+
+; ===========================================================================
+; Stufe 6: Titelbild, Demo, Menue
+; ===========================================================================
+; Demo-Schlaeger: folgt dem Ball (mit Vorhalt), wechselnde Trefferstelle, max. 4 px/Bild
+demo_pad:
+        ld a,(bstate)
+        or a
+        ret z
+        ld a,(dhit)
+        ld b,a
+        add a,a
+        add a,a
+        add a,b                 ; * 5
+        add a,3
+        and 31
+        ld b,a                  ; gewuenschte Trefferstelle
+        ld a,(bx_h)
+        ld hl,vx_h
+        add a,(hl)
+        add a,2
+        sub b
+        jr c,dp_min
+        cp PAD_MIN
+        jr nc,dp_1
+dp_min: ld a,PAD_MIN
+dp_1:   cp PAD_MAX+1
+        jr c,dp_2
+        ld a,PAD_MAX
+dp_2:   ld b,a                  ; Ziel
+        ld a,(padx)
+        cp b
+        ret z
+        jr c,dp_right
+        sub 4
+        jr c,dp_t
+        cp b
+        jr nc,dp_st
+dp_t:   ld a,b
+        jr dp_st
+dp_right:
+        add a,4
+        cp b
+        jr c,dp_st
+        ld a,b
+dp_st:  ld (padx),a
+        ret
+
+; Menue per Joystick 1: hoch/runter (9/8) waehlt, links/rechts (6/7) aendert, Feuer (0) startet
+menu_input:
+        ld a,0xEF
+        in a,(0xFE)
+        cpl
+        and 0x1F
+        ld b,a
+        ld a,(mprev)
+        cpl
+        and b
+        ld c,a                  ; C = neue Flanken
+        ld a,b
+        ld (mprev),a
+        bit 0,c
+        jp nz,mn_start
+        ld a,c
+        and 6                   ; hoch oder runter
+        jr z,mn_lr
+        ld a,(msel)
+        xor 1
+        ld (msel),a
+        jp menu_refresh
+mn_lr:  bit 4,c                 ; links
+        jr nz,mn_dec
+        bit 3,c                 ; rechts
+        ret z
+        ld a,(msel)
+        or a
+        ld a,(tempo)
+        jr nz,mn_vinc
+        cp 2
+        ret nc
+        inc a
+        ld (tempo),a
+        jp menu_refresh
+mn_vinc:
+        ld a,(vol)
+        cp 5
+        ret nc
+        inc a
+        jr mn_setvol
+mn_dec: ld a,(msel)
+        or a
+        ld a,(tempo)
+        jr nz,mn_vdec
+        or a
+        ret z
+        dec a
+        ld (tempo),a
+        jp menu_refresh
+mn_vdec:
+        ld a,(vol)
+        or a
+        ret z
+        dec a
+mn_setvol:
+        ld (vol),a
+        or a
+        jr z,mn_vdone
+        ld (svol),a
+mn_vdone:
+        jp menu_refresh
+mn_start:
+        jp new_game
+
+; Menue neu zeichnen ohne alles neu aufzubauen: Ball aus beiden Puffern nehmen
+; (XOR mit der alten Position), Menuezellen schreiben, Ballplaetze leeren
+menu_refresh:
+        ld a,0x40
+        ld (dbase),a
+        ld a,(oby0)
+        cp 0xFF
+        jr z,mr_1
+        ld b,a
+        ld a,(obx0)
+        call ball_xor
+        ld a,0xFF
+        ld (oby0),a
+mr_1:   ld a,0xC0
+        ld (dbase),a
+        ld a,(oby1)
+        cp 0xFF
+        jr z,mr_2
+        ld b,a
+        ld a,(obx1)
+        call ball_xor
+        ld a,0xFF
+        ld (oby1),a
+mr_2:   ld a,0x40
+        ld (dbase),a
+        ld a,0x58
+        ld (abase),a
+        call menu_cells
+        ld a,0xC0
+        ld (dbase),a
+        ld a,0xD8
+        ld (abase),a
+        jp menu_cells
+
+; Titel (Grossschrift) und Menue ueber das Spielfeld (Puffer aus dbase/abase)
+title_overlay:
+        ld hl,s_title
+        ld b,2
+        ld c,8
+        call print_big
+menu_cells:
+        ld hl,s_nomark
+        ld a,(msel)
+        or a
+        jr nz,to_m1
+        ld hl,s_mark
+to_m1:  ld b,15
+        ld c,7
+        ld a,(at_cur+1)
+        call print_str
+        ld hl,s_nomark
+        ld a,(msel)
+        or a
+        jr z,to_m2
+        ld hl,s_mark
+to_m2:  ld b,17
+        ld c,7
+        ld a,(at_cur+1)
+        call print_str
+        ld hl,s_tempo
+        ld b,15
+        ld c,9
+        ld a,(at_cur+1)
+        call print_str
+        ld hl,s_ton
+        ld b,17
+        ld c,9
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(tempo)            ; Tempo-Name (8 Bytes je Eintrag)
+        add a,a
+        add a,a
+        add a,a
+        ld e,a
+        ld d,0
+        ld hl,s_tn
+        add hl,de
+        ld b,15
+        ld c,17
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(vol)
+        or a
+        ld hl,s_aus
+        jr z,to_v
+        add a,'0'
+        ld (numbuf),a
+        ld a,' '
+        ld (numbuf+1),a
+        ld (numbuf+2),a
+        xor a
+        ld (numbuf+3),a
+        ld hl,numbuf
+to_v:   ld b,17
+        ld c,17
+        ld a,(at_cur+1)
+        call print_str
+        ld hl,s_start
+        ld b,20
+        ld c,9
+        ld a,(at_cur+1)
+        jp print_str
+
+; Grossschrift 16x16: HL = Text, B = Zeile (obere), C = Spalte; Regenbogen nach Spalte
+print_big:
+        ld a,(hl)
+        or a
+        ret z
+        inc hl
+        push hl
+        push bc
+        sub 32
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld de,font
+        add hl,de               ; HL = Schriftkachel
+        ld ix,bigbuf
+        ld b,8
+pb_ln:  ld a,(hl)
+        inc hl
+        push hl
+        ld c,a
+        rrca
+        rrca
+        rrca
+        rrca
+        and 15
+        ld e,a
+        ld d,0
+        ld hl,dbl_tab
+        add hl,de
+        ld a,(hl)
+        ld (ix+0),a
+        ld (ix+1),a
+        ld a,c
+        and 15
+        ld e,a
+        ld hl,dbl_tab
+        add hl,de
+        ld a,(hl)
+        ld (ix+8),a
+        ld (ix+9),a
+        inc ix
+        inc ix
+        pop hl
+        ld a,b
+        cp 5                    ; nach vier Zeilen: untere Kachelhaelfte
+        jr nz,pb_nx
+        ld de,8
+        add ix,de
+pb_nx:  djnz pb_ln
+        pop bc
+        push bc
+        ld a,c                  ; Farbe: (Spalte/2) mod 8 -> Reihenfarbe
+        rrca
+        and 7
+        ld e,a
+        ld d,0
+        ld hl,at_cur+3
+        add hl,de
+        ld a,(hl)
+        ld (pbattr),a
+        ld de,bigbuf
+        call put_tile
+        inc c
+        ld de,bigbuf+8
+        ld a,(pbattr)
+        call put_tile
+        dec c
+        inc b
+        ld de,bigbuf+16
+        ld a,(pbattr)
+        call put_tile
+        inc c
+        ld de,bigbuf+24
+        ld a,(pbattr)
+        call put_tile
+        pop bc
+        pop hl
+        inc c
+        inc c
+        jp print_big
+
+; Halbbyte -> 8 Bit mit verdoppelten Bits
+dbl_tab:
+        db 0x00,0x03,0x0C,0x0F,0x30,0x33,0x3C,0x3F,0xC0,0xC3,0xCC,0xCF,0xF0,0xF3,0xFC,0xFF
+
 ; ---- Daten ----
 s_punkte:   db "PUNKTE 0000",0
 s_leben:    db "LEBEN ",0
@@ -1479,6 +1937,15 @@ s_rekord:   db "REKORD ",0
 s_pause:    db "PAUSE",0
 s_over:     db "SPIELENDE",0
 s_again:    db "FEUER FUER NEUES SPIEL",0
+s_menu:     db "M = MENUE",0
+s_title:    db "BREAKOUT",0
+s_tempo:    db "TEMPO",0
+s_ton:      db "TON",0
+s_tn:       db "LANGSAM",0,"NORMAL ",0,"SCHNELL",0
+s_aus:      db "AUS",0
+s_start:    db "FEUER = START",0
+s_mark:     db ">",0
+s_nomark:   db " ",0
 
 tile_solid: db 255,255,255,255,255,255,255,255
 tile_blank: db 0,0,0,0,0,0,0,0

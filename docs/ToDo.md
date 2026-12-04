@@ -47,12 +47,12 @@ Treffer per Raster, Eckfälle (Ball trifft zwei Steine gleichzeitig), Stein lös
 3 Leben, Punkte/Rekord im HUD, Level geschafft -> nächstes Level, Spielende, Pause (P), Neustart. Tempo steigt nach X Treffern und beim Erreichen der oberen Reihen, Schläger schrumpft optional beim Durchbruch oben.
 
 - 1.Meilenstein
-- State: InProgress
+- State: Done
 
 **Stufe 6 – Titelbild und Menü**
 Titel mit Demo (Ball spielt "von allein"), Menü per Joystick: 1/2 Spieler, Tempo, Ton (Lautstärke). Tasten wie bisher: T Ton, P Pause, C Farbraum.
 
-- State: Open
+- State: InProgress
 
 **Stufe 7 – AY-Sound**
 Reihenabhängige Trefferklänge, Wand/Schläger, Verlust- und Level-Jingle, Titelmusik. Keine Dauermusik im Spiel.
