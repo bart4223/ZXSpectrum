@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 6
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 7
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,8 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 7: AY-Sound (3 Kanaele, Sequenzen aus sound.inc): Steine je Reihe, Wand, Schlaeger, Verlust, Level,
+;          Spielende, Titelmusik; Lautstaerke 0..5 (Menue/Taste T), kein Beeper
 ; Stufe 6: Titelbild mit Demo (Ball spielt von allein), Menue per Joystick: Tempo, Ton; Tasten T/P/C
 ; Stufe 4: Steine zerstoeren (Achsen getrennt: erst X, dann Y; Treffer macht den Schritt rueckgaengig
 ;          und kehrt diese Achse um), Punkte je Reihe 7/7/5/5/3/3/1/1, HUD-Punktestand
@@ -85,6 +87,7 @@ spd         equ VARS+0xC0   ; Tempostufe 0..3
 balhits     equ VARS+0xC1   ; Schlaegertreffer mit diesem Ball (bis 12)
 pprev       equ VARS+0xC3   ; Taste P vorher
 hidirty     equ VARS+0xC5   ; Rekord neu zeichnen
+s_ch        equ VARS+0x120  ; 3 Kanalsaetze je 8 Bytes: Zeiger, Anfang, Zaehler, Nennlautstaerke
 tempo       equ VARS+0xC6   ; 0 Langsam, 1 Normal, 2 Schnell
 vol         equ VARS+0xC7   ; Ton 0..5 (0 = aus)
 svol        equ VARS+0xC8   ; letzte Lautstaerke > 0 (fuer Taste T)
@@ -193,6 +196,10 @@ start:
         ld a,3                  ; Titelbild mit Demo
         ld (gstate),a
         endif
+        call snd_init
+        ld a,(gstate)
+        cp 3
+        call z,fx_music
         ld a,LIVES_START
         ld (lives),a
         ld a,BRICK_ROWS*BRICK_COLS
@@ -207,6 +214,12 @@ mwait:  halt
         ld a,(frame)
         cp b
         jr z,mwait
+        sub b                   ; vergangene Bilder (normal 1) - Klang laeuft im Bildtakt weiter
+        ld b,a
+mw_snd: push bc
+        call snd_update
+        pop bc
+        djnz mw_snd
         ld a,(gstate)
         or a
         jr z,m_play
@@ -339,6 +352,7 @@ key_p:
 kp_pause:
         ld a,2
         ld (gstate),a
+        call snd_stop
         ld hl,s_pause
         ld b,14
         ld c,13
@@ -964,6 +978,7 @@ bu_fly:
         ld (bx_h),a
         xor a
         ld (bx_l),a
+        call fx_wall
         call neg_vx
         jr bu_xb
 bu_xr:  cp BALL_XMAX+1
@@ -972,6 +987,7 @@ bu_xr:  cp BALL_XMAX+1
         ld (bx_h),a
         xor a
         ld (bx_l),a
+        call fx_wall
         call neg_vx
 bu_xb:  call brick_hit
         or a
@@ -993,6 +1009,7 @@ bu_ystep:
         ld (by_h),a
         xor a
         ld (by_l),a
+        call fx_wall
         jp neg_vy
 bu_ynb: call brick_hit
         or a
@@ -1068,6 +1085,7 @@ bu_spdn:
         ld e,b
         call tier_ptr
         call load_vec
+        call fx_pad
         ld hl,dhit
         inc (hl)                ; Demo: Zielstelle wechselt
         ld a,BALL_Y0            ; Ball auf den Schlaeger setzen
@@ -1278,6 +1296,8 @@ bh_col:
         or a
         jr z,bh_next
         ld (hl),0
+        ld a,(bh_r)
+        call fx_brick
         ld a,(bh_r)
         ld e,a
         ld d,0
@@ -1522,7 +1542,7 @@ lose_life:
         call lives_both
         ld a,(lives)
         or a
-        ret nz
+        jp nz,fx_lost
         ld a,EVT_OVER
         ld (evt),a
         ret
@@ -1540,6 +1560,7 @@ events:
         jr z,ev_level
         ld a,1                  ; Spielende
         ld (gstate),a
+        call fx_over
         ld hl,s_over
         ld b,14
         ld c,11
@@ -1553,6 +1574,7 @@ events:
         ld c,11
         jp text_both
 ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf den Schlaeger
+        call fx_clear
         call refill_bricks
         xor a
         ld (bstate),a
@@ -1602,6 +1624,7 @@ fz_fire:
 to_title:
         ld a,3
         ld (gstate),a
+        call fx_music
         xor a
         ld (bstate),a
         ld (spd),a
@@ -1612,6 +1635,8 @@ to_title:
         jp draw_all
 
 new_game:
+        call snd_stop
+        call fx_start
         ld a,LIVES_START
         ld (lives),a
         xor a
@@ -1743,6 +1768,7 @@ mn_start:
 ; Menue neu zeichnen ohne alles neu aufzubauen: Ball aus beiden Puffern nehmen
 ; (XOR mit der alten Position), Menuezellen schreiben, Ballplaetze leeren
 menu_refresh:
+        call fx_blip
         ld a,0x40
         ld (dbase),a
         ld a,(oby0)
@@ -1929,6 +1955,270 @@ pb_nx:  djnz pb_ln
 ; Halbbyte -> 8 Bit mit verdoppelten Bits
 dbl_tab:
         db 0x00,0x03,0x0C,0x0F,0x30,0x33,0x3C,0x3F,0xC0,0xC3,0xCC,0xCF,0xF0,0xF3,0xFC,0xFF
+
+; ===========================================================================
+; Stufe 7: AY-Sound
+; ===========================================================================
+; Kanalsatz (8 Bytes): +0 Zeiger, +2 Anfang (Schleife), +4 Zaehler, +5 Nennlautstaerke
+; Schritt in der Sequenz: db Dauer, Lautstaerke; dw Periode (Dauer 0 = Ende, 255 = Schleife)
+snd_init:
+        ld hl,s_ch
+        ld de,s_ch+1
+        ld bc,23
+        ld (hl),0
+        ldir
+        ld a,7                  ; Mischer: drei Toene an, Rauschen aus
+        ld e,0x38
+        call ay_set_e
+        jp snd_update           ; Lautstaerken auf 0
+
+; alle Kanaele stumm
+snd_stop:
+        push af
+        push bc
+        push de
+        push hl
+        push ix
+        ld hl,s_ch
+        ld de,s_ch+1
+        ld bc,23
+        ld (hl),0
+        ldir
+        call snd_update
+        pop ix
+        pop hl
+        pop de
+        pop bc
+        pop af
+        ret
+
+; einmal je Bild
+snd_update:
+        ld ix,s_ch
+        ld b,0
+su_loop:
+        ld a,(ix+0)
+        or (ix+1)
+        jr z,su_vol
+        ld a,(ix+4)
+        or a
+        jr z,su_fetch
+        dec (ix+4)
+        jr su_vol
+su_fetch:
+        ld l,(ix+0)
+        ld h,(ix+1)
+        ld a,(hl)
+        or a
+        jr z,su_end
+        cp 255
+        jr nz,su_play
+        ld a,(ix+2)             ; Schleife: Zeiger zurueck zum Anfang
+        ld (ix+0),a
+        ld a,(ix+3)
+        ld (ix+1),a
+        jr su_fetch
+su_play:
+        dec a
+        ld (ix+4),a
+        inc hl
+        ld a,(hl)
+        ld (ix+5),a
+        inc hl
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        inc hl
+        ld (ix+0),l
+        ld (ix+1),h
+        ld a,b
+        add a,a
+        call ay_set_e           ; Periode niederwertig (Register 0/2/4)
+        ld a,b
+        add a,a
+        inc a
+        ld e,d
+        call ay_set_e           ; Periode hoeherwertig
+        jr su_vol
+su_end:
+        xor a
+        ld (ix+0),a
+        ld (ix+1),a
+        ld (ix+5),a
+su_vol:
+        ld a,(vol)
+        add a,a
+        add a,a
+        add a,a
+        add a,a
+        add a,(ix+5)
+        ld e,a
+        ld d,0
+        ld hl,vol_tab
+        add hl,de
+        ld e,(hl)
+        ld a,b
+        add a,8
+        call ay_set_e
+        ld de,8
+        add ix,de
+        inc b
+        ld a,b
+        cp 3
+        jr nz,su_loop
+        ret
+
+; AY-Register A = Wert E (BC bleibt erhalten)
+ay_set_e:
+        push bc
+        ld bc,0xFFFD
+        out (c),a
+        ld a,e
+        ld b,0xBF
+        out (c),a
+        pop bc
+        ret
+
+; HL = Sequenz, A = Kanal 0..2 starten (Anfang im naechsten Bild)
+snd_play:
+        push hl
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld de,s_ch
+        add hl,de
+        pop de
+        ld (hl),e
+        inc hl
+        ld (hl),d
+        inc hl
+        ld (hl),e
+        inc hl
+        ld (hl),d
+        inc hl
+        ld (hl),0
+        ret
+
+; Effekte (alle Register bleiben erhalten); im Titelbild nur Musik und Menueklaenge
+fx_play:
+        push af
+        ld a,(gstate)
+        cp 3
+        jr nz,fp_go
+        pop af
+        ret
+fp_go:  pop af
+        jp snd_play
+
+fx_brick:                       ; A = Reihe
+        push af
+        push bc
+        push de
+        push hl
+        add a,a
+        ld e,a
+        ld d,0
+        ld hl,sq_brick_tab
+        add hl,de
+        ld e,(hl)
+        inc hl
+        ld d,(hl)
+        ex de,hl
+        xor a
+        call fx_play
+        jp fx_end
+fx_wall:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_wall
+        ld a,1
+        call fx_play
+        jp fx_end
+fx_pad:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_pad
+        ld a,1
+        call fx_play
+        jp fx_end
+fx_lost:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_lost_a
+        xor a
+        call fx_play
+        ld hl,sq_lost_b
+        ld a,1
+        call fx_play
+        jp fx_end
+fx_clear:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_clear_a
+        xor a
+        call fx_play
+        ld hl,sq_clear_b
+        ld a,1
+        call fx_play
+        jp fx_end
+fx_over:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_over_a
+        xor a
+        call snd_play
+        ld hl,sq_over_b
+        ld a,1
+        call snd_play
+        jp fx_end
+fx_blip:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_blip
+        ld a,2
+        call snd_play
+        jp fx_end
+fx_start:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_start
+        ld a,2
+        call snd_play
+        jp fx_end
+fx_music:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_mus_a
+        xor a
+        call snd_play
+        ld hl,sq_mus_b
+        ld a,1
+        call snd_play
+fx_end: pop hl
+        pop de
+        pop bc
+        pop af
+        ret
+
+        include "sound.inc"
 
 ; ---- Daten ----
 s_punkte:   db "PUNKTE 0000",0

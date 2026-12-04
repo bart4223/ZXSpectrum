@@ -52,12 +52,12 @@ Treffer per Raster, Eckfälle (Ball trifft zwei Steine gleichzeitig), Stein lös
 **Stufe 6 – Titelbild und Menü**
 Titel mit Demo (Ball spielt "von allein"), Menü per Joystick: 1/2 Spieler, Tempo, Ton (Lautstärke). Tasten wie bisher: T Ton, P Pause, C Farbraum.
 
-- State: InProgress
+- State: Done
 
 **Stufe 7 – AY-Sound**
 Reihenabhängige Trefferklänge, Wand/Schläger, Verlust- und Level-Jingle, Titelmusik. Keine Dauermusik im Spiel.
 
-- State: Open
+- State: InProgress
 
 **Stufe 8 – Level-Design**
 Level nach Originalvorgabe nachgebaut, bis zu 12-18 Level als Textkarten (`levels/*.level`, Build-Skript erzeugt Tabellen): Formen, Lücken, unzerstörbare Steine (Metall), 2-Treffer-Steine. Level-Name im Kopf anzeigen.
