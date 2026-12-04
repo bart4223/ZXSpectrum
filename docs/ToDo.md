@@ -57,13 +57,13 @@ Titel mit Demo (Ball spielt "von allein"), Menü per Joystick: 1/2 Spieler, Temp
 **Stufe 7 – AY-Sound**
 Reihenabhängige Trefferklänge, Wand/Schläger, Verlust- und Level-Jingle, Titelmusik. Keine Dauermusik im Spiel.
 
-- State: InProgress
+- State: Done
 
 **Stufe 8 – Level-Design**
 Level nach Originalvorgabe nachgebaut, bis zu 12-18 Level als Textkarten (`levels/*.level`, Build-Skript erzeugt Tabellen): Formen, Lücken, unzerstörbare Steine (Metall), 2-Treffer-Steine. Level-Name im Kopf anzeigen.
 
 - 2.Meilenstein
-- State: Open
+- State: InProgress
 
 **Stufe 9 – Extras (Power-Ups)** *(Auswahl später, vor dem Bau klären)*
 Fallende Kapseln: breiter Schläger, Mehrfachball, Ball langsam, Laser, Extraleben, Klebeschläger. Nur so viele, wie die Steuerung (nur Feuer) verträgt – Überladenes streichen.

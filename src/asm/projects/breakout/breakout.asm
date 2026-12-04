@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 7
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 8
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,8 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
+;          (unzerstoerbar); Levelname beim Start; Level geschafft -> naechstes Level, nach dem letzten wieder Level 1
 ; Stufe 7: AY-Sound (3 Kanaele, Sequenzen aus sound.inc): Steine je Reihe, Wand, Schlaeger, Verlust, Level,
 ;          Spielende, Titelmusik; Lautstaerke 0..5 (Menue/Taste T), kein Beeper
 ; Stufe 6: Titelbild mit Demo (Ball spielt von allein), Menue per Joystick: Tempo, Ton; Tasten T/P/C
@@ -42,7 +44,7 @@ hold        equ VARS+12     ; Frames gleiche Richtung gehalten
 hdir        equ VARS+13
 oldx0       equ VARS+14     ; alte Position im Puffer Bank 5
 oldx1       equ VARS+15     ; alte Position im Puffer Bank 7
-at_cur      equ VARS+16     ; 12 Bytes: bg, hud, wand, 8x stein, schlaeger
+at_cur      equ VARS+16     ; 14 Bytes: bg, hud, wand, 8x stein, schlaeger, metall, 2-Treffer-Stein
 brickmap    equ VARS+32     ; 8x14 Bytes (1 = Stein da)
 p_flag      equ VARS+0x90   ; 1 = zeichnen, 0 = loeschen
 p_k         equ VARS+0x91
@@ -88,6 +90,11 @@ balhits     equ VARS+0xC1   ; Schlaegertreffer mit diesem Ball (bis 12)
 pprev       equ VARS+0xC3   ; Taste P vorher
 hidirty     equ VARS+0xC5   ; Rekord neu zeichnen
 s_ch        equ VARS+0x120  ; 3 Kanalsaetze je 8 Bytes: Zeiger, Anfang, Zaehler, Nennlautstaerke
+bh_hit      equ VARS+0xCF   ; irgendein Stein beruehrt (Abprall)
+bd_v        equ VARS+0xD0   ; Steinzeichnen: Wert, Attribut
+bd_attr     equ VARS+0xD1
+lvlmsg      equ VARS+0xD2   ; Levelname anzeigen (bis zum Start des Balls)
+level       equ VARS+0xD3   ; aktuelles Level 0..NLEVELS-1
 tempo       equ VARS+0xC6   ; 0 Langsam, 1 Normal, 2 Schnell
 vol         equ VARS+0xC7   ; Ton 0..5 (0 = aus)
 svol        equ VARS+0xC8   ; letzte Lautstaerke > 0 (fuer Taste T)
@@ -105,6 +112,7 @@ BRICK_Y1    equ 103         ; letzte Pixelzeile der Steine
 AUTOPLAY    equ 0           ; 1 = Testbau: Schlaeger folgt dem Ball, Auto-Start
 NOBRICKS    equ 0           ; 1 = Testbau: Ball fliegt durch die Steine
 SPEEDUP     equ 1           ; 0 = Testbau: Balltempo bleibt konstant
+LEVELS      equ 1           ; 0 = Testbau: immer Level 1, keine Levelmeldung
 TITLE       equ 1           ; 0 = Testbau: direkt ins Spiel (ohne Titelbild)
 LIVES_START equ 3
 EVT_LEVEL   equ 1
@@ -158,11 +166,10 @@ start:
         ld (launchdir),a
         inc a
         ld (mode_plus),a        ; Standard: erweiterte Farben (ULAplus)
-        ld hl,brickmap
-        ld de,brickmap+1
-        ld bc,BRICK_ROWS*BRICK_COLS-1
-        ld (hl),1
-        ldir
+        xor a
+        ld (level),a
+        ld (lvlmsg),a
+        call refill_bricks
         if AUTOPLAY
         xor a
         ld (autocnt),a
@@ -196,14 +203,20 @@ start:
         ld a,3                  ; Titelbild mit Demo
         ld (gstate),a
         endif
+        if LEVELS
+        ld a,(gstate)
+        or a
+        jr nz,st_nomsg
+        inc a
+        ld (lvlmsg),a           ; Spielstart ohne Titelbild: Levelname zeigen
+st_nomsg:
+        endif
         call snd_init
         ld a,(gstate)
         cp 3
         call z,fx_music
         ld a,LIVES_START
         ld (lives),a
-        ld a,BRICK_ROWS*BRICK_COLS
-        ld (bricks_left),a
         call apply_mode
         call draw_all
         ei
@@ -365,7 +378,7 @@ apply_mode:
         jr z,am_classic
         ld hl,at_plus
         ld de,at_cur
-        ld bc,12
+        ld bc,14
         ldir
         call set_palette
         ld bc,0xBF3B
@@ -378,7 +391,7 @@ apply_mode:
 am_classic:
         ld hl,at_cls
         ld de,at_cur
-        ld bc,12
+        ld bc,14
         ldir
         ld bc,0xBF3B
         ld a,0x40
@@ -494,8 +507,13 @@ ds_noscore:
         call draw_bricks
         ld a,(gstate)
         cp 3
-        ret nz
-        jp title_overlay
+        jp z,title_overlay
+        if LEVELS
+        ld a,(lvlmsg)
+        or a
+        jp nz,lvl_msg
+        endif
+        ret
 
 ; HL = Ziel, BC = Laenge, A = Wert
 fill:
@@ -651,13 +669,10 @@ db_col:
         ld b,a
         ld a,(v_col)
         ld c,a
-        ld de,tile_bl
-        ld a,(ix+0)
-        call put_tile
-        inc c
-        ld de,tile_br
-        ld a,(ix+0)
-        call put_tile
+        ld hl,(bm_ptr)
+        dec hl
+        ld a,(hl)
+        call brick_draw
 db_skip:
         ld a,(v_col)
         add a,2
@@ -675,6 +690,39 @@ db_skip:
         ld (v_n),a
         jr nz,db_row
         ret
+
+; Stein zeichnen: A = Wert (1 Stein, 2 Stein 2 Treffer, 3 Metall), B = Zeile, C = linke Spalte; Puffer aus dbase/abase
+brick_draw:
+        ld (bd_v),a
+        ld hl,at_cur+13
+        cp 2
+        jr z,bd_a
+        ld hl,at_cur+12
+        cp 3
+        jr z,bd_a
+        ld a,b                  ; Reihenfarbe
+        sub BRICK_ROW0
+        ld e,a
+        ld d,0
+        ld hl,at_cur+3
+        add hl,de
+bd_a:   ld a,(hl)
+        ld (bd_attr),a
+        ld de,tile_bl
+        ld a,(bd_v)
+        cp 3
+        jr nz,bd_l
+        ld de,tile_ml
+bd_l:   ld a,(bd_attr)
+        call put_tile
+        inc c
+        ld de,tile_br
+        ld a,(bd_v)
+        cp 3
+        jr nz,bd_r
+        ld de,tile_mr
+bd_r:   ld a,(bd_attr)
+        jp put_tile
 
 ; ===========================================================================
 ; Stufe 1: Schlaeger
@@ -908,6 +956,9 @@ bu_real:
 bu_launch:
         ld a,1                  ; Start
         ld (bstate),a
+        if LEVELS
+        call lvl_clear
+        endif
         ld a,(launchdir)
         xor 1
         ld (launchdir),a
@@ -1233,6 +1284,7 @@ brick_hit:
         endif
         xor a
         ld (bh_any),a
+        ld (bh_hit),a
         ld a,(by_h)
         cp BRICK_Y1+1
         jp nc,bh_none           ; Oberkante unterhalb der Steine
@@ -1295,6 +1347,23 @@ bh_col:
         ld a,(hl)
         or a
         jr z,bh_next
+        ld c,a
+        ld a,1
+        ld (bh_hit),a
+        ld a,c
+        cp 3
+        jr z,bh_metal
+        cp 2
+        jr nz,bh_kill
+        dec (hl)                ; Stein mit 2 Treffern: erst normal faerben, noch nicht weg
+        ld a,(bh_r)
+        call fx_brick
+        call redraw_brick
+        jr bh_next
+bh_metal:
+        call fx_metal           ; Metall: nur Abprall und Klang
+        jr bh_next
+bh_kill:
         ld (hl),0
         ld a,(bh_r)
         call fx_brick
@@ -1335,11 +1404,14 @@ bh_nextrow:
         jr nc,bh_done
         inc a
         ld (bh_r),a
-        jr bh_row
+        jp bh_row
 bh_done:
-        ld a,(bh_any)
+        ld a,(bh_hit)
         or a
         ret z
+        ld a,(bh_any)
+        or a
+        jr z,bh_ret1
         call score_both
         ld a,(bricks_left)
         or a
@@ -1352,6 +1424,27 @@ bh_ret1:
 bh_none:
         xor a
         ret
+
+; Stein (bh_r, bh_c) als normalen Reihenstein neu zeichnen (beide Puffer)
+redraw_brick:
+        ld a,0x40
+        ld (dbase),a
+        ld a,0x58
+        ld (abase),a
+        call rb_one
+        ld a,0xC0
+        ld (dbase),a
+        ld a,0xD8
+        ld (abase),a
+rb_one: ld a,(bh_r)
+        add a,BRICK_ROW0
+        ld b,a
+        ld a,(bh_c)
+        add a,a
+        add a,BRICK_COL0
+        ld c,a
+        ld a,1
+        jp brick_draw
 
 ; Stein (bh_r, bh_c) aus beiden Puffern loeschen (Bitmap leer, Attribut = Hintergrund)
 erase_brick:
@@ -1575,6 +1668,20 @@ events:
         jp text_both
 ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf den Schlaeger
         call fx_clear
+        if LEVELS
+        ld a,(level)
+        inc a
+        cp NLEVELS
+        jr c,ev_lv
+        xor a
+ev_lv:  ld (level),a
+        ld a,(gstate)
+        or a
+        jr nz,ev_nomsg
+        ld a,1
+        ld (lvlmsg),a
+ev_nomsg:
+        endif
         call refill_bricks
         xor a
         ld (bstate),a
@@ -1582,13 +1689,38 @@ ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf 
         ld (balhits),a
         jp draw_all
 
+; Level (level) in die Steinkarte laden, zerstoerbare Steine zaehlen
 refill_bricks:
-        ld hl,brickmap
-        ld de,brickmap+1
-        ld bc,BRICK_ROWS*BRICK_COLS-1
-        ld (hl),1
+        ld a,(level)
+        ld e,a
+        ld d,0
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        or a
+        sbc hl,de               ; * 7
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl               ; * 112
+        ld de,lvl_data
+        add hl,de
+        ld de,brickmap
+        ld bc,BRICK_ROWS*BRICK_COLS
         ldir
-        ld a,BRICK_ROWS*BRICK_COLS
+        ld hl,brickmap
+        ld b,BRICK_ROWS*BRICK_COLS
+        ld c,0
+rf_cnt: ld a,(hl)
+        inc hl
+        dec a
+        cp 2
+        jr nc,rf_no             ; nur Wert 1 und 2 zaehlen
+        inc c
+rf_no:  djnz rf_cnt
+        ld a,c
         ld (bricks_left),a
         ret
 
@@ -1626,6 +1758,8 @@ to_title:
         ld (gstate),a
         call fx_music
         xor a
+        ld (level),a
+        ld (lvlmsg),a
         ld (bstate),a
         ld (spd),a
         ld (balhits),a
@@ -1647,7 +1781,9 @@ new_game:
         ld (balhits),a
         ld (gstate),a
         ld (evt),a
+        ld (level),a
         inc a
+        ld (lvlmsg),a
         ld (firprev),a          ; das Feuer dieses Drucks startet den Ball nicht
         call refill_bricks
         jp draw_all
@@ -2138,6 +2274,15 @@ fx_wall:
         ld a,1
         call fx_play
         jp fx_end
+fx_metal:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_metal
+        ld a,1
+        call fx_play
+        jp fx_end
 fx_pad:
         push af
         push bc
@@ -2220,6 +2365,90 @@ fx_end: pop hl
 
         include "sound.inc"
 
+; ===========================================================================
+; Stufe 8: Levelmeldung (Reihe 14: LEVEL n, Reihe 15: Name) bis der Ball startet
+; ===========================================================================
+lvl_msg:
+        ld hl,s_level
+        ld b,14
+        ld c,12
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(level)
+        inc a
+        ld hl,numbuf
+        cp 10
+        jr c,lm_one
+        ld (hl),'1'
+        inc hl
+        sub 10
+lm_one: add a,'0'
+        ld (hl),a
+        inc hl
+        ld (hl),0
+        ld hl,numbuf
+        ld b,14
+        ld c,18
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(level)            ; Name: 17 Bytes je Level
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld e,a
+        ld d,0
+        add hl,de
+        ld de,lvl_names
+        add hl,de
+        ld b,15
+        ld c,8
+        ld a,(at_cur+1)
+        jp print_str
+
+; Meldung in beiden Puffern loeschen (beim Start des Balls)
+lvl_clear:
+        ld a,(lvlmsg)
+        or a
+        ret z
+        xor a
+        ld (lvlmsg),a
+        push bc
+        push de
+        push hl
+        ld a,0x40
+        ld (dbase),a
+        ld a,0x58
+        ld (abase),a
+        call lc_one
+        ld a,0xC0
+        ld (dbase),a
+        ld a,0xD8
+        ld (abase),a
+        call lc_one
+        pop hl
+        pop de
+        pop bc
+        ret
+lc_one: ld b,14
+lc_row: ld c,8
+lc_col: ld de,tile_blank
+        ld a,(at_cur)
+        call put_tile
+        inc c
+        ld a,c
+        cp 24
+        jr nz,lc_col
+        inc b
+        ld a,b
+        cp 16
+        jr nz,lc_row
+        ret
+
+        include "levels.inc"
+
 ; ---- Daten ----
 s_punkte:   db "PUNKTE 0000",0
 s_leben:    db "LEBEN ",0
@@ -2228,6 +2457,7 @@ s_pause:    db "PAUSE",0
 s_over:     db "SPIELENDE",0
 s_again:    db "FEUER FUER NEUES SPIEL",0
 s_menu:     db "M = MENUE",0
+s_level:    db "LEVEL ",0
 s_title:    db "BREAKOUT",0
 s_tempo:    db "TEMPO",0
 s_ton:      db "TON",0
@@ -2242,10 +2472,12 @@ tile_blank: db 0,0,0,0,0,0,0,0
 pts_row:    db 7,7,5,5,3,3,1,1      ; Punkte je Steinreihe (BCD, oben nach unten)
 tile_bl:    db 255,255,255,255,255,255,255,0
 tile_br:    db 254,254,254,254,254,254,254,0
+tile_ml:    db 255,255,255,0xDB,0xDB,255,255,0
+tile_mr:    db 254,254,254,0xB6,0xB6,254,254,0
 
-; bg, hud, wand, 8 Steinreihen, Schlaeger
-at_plus:    db 0x07,0x07,0x80, 0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47, 0x07
-at_cls:     db 0x47,0x47,0x47, 0x42,0x02,0x46,0x06,0x44,0x45,0x41,0x43, 0x47
+; bg, hud, wand, 8 Steinreihen, Schlaeger, Metall, Stein 2 Treffer
+at_plus:    db 0x07,0x07,0x80, 0x40,0x41,0x42,0x43,0x44,0x45,0x46,0x47, 0x07, 0x80,0x07
+at_cls:     db 0x47,0x47,0x47, 0x42,0x02,0x46,0x06,0x44,0x45,0x41,0x43, 0x47, 0x07,0x47
 
 ; ULAplus-Palette GGGRRRBB: CLUT0 Standard, CLUT1 Regenbogen, CLUT2 Wand
 pal_plus:
