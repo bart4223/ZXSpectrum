@@ -68,12 +68,23 @@ Level nach Originalvorgabe nachgebaut, bis zu 12-18 Level als Textkarten (`level
 **Stufe 9 – Extras (Power-Ups)** *(Auswahl später, vor dem Bau klären)*
 Fallende Kapseln: breiter Schläger, Mehrfachball, Ball langsam, Laser, Extraleben, Klebeschläger. Nur so viele, wie die Steuerung (nur Feuer) verträgt – Überladenes streichen.
 
-- State: InProgress
+- State: Done
 
-**Stufe 10 – Feinschliff (Zwei-Spieler-Modus später/optional)**
+**Stufe 10 – Feinschliff **
 ULAplus-Farbverläufe, Todesblitz über die Spielfläche, Abspann, Zeitmessung (Bildbudget je Frame prüfen, Profil nach Funktionen), Intro-GIF.
 
 - 3.Meilenstein
+- State: InProgress
+
+** Stufe 11 - Zwei-Spieler-Modus **
+Abwechselnd (Hot-Seat)
+Jeder Spieler hat eigene Steine, eigenen Level, Punkte und Leben. Nach jedem verlorenen Leben ist der andere dran.
+Beide können denselben Joystick benutzen oder jeder seinen eigenen.
+Im Kopf stehen zwei Punktestände, und eine Meldung „SPIELER 2“ zeigt den Wechsel an.
+Das Menü bekommt eine Zeile „1 oder 2 Spieler“.
+Der Aufwand ist moderat: Spielzustand pro Spieler sichern und wiederherstellen.
+
+- 4.Meilenstein
 - State: Open
 
 ## Technische Risiken

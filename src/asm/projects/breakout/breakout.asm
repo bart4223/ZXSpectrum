@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 9
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 10
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 10: Verlustblitz (Palette Spielfeld-Hintergrund, Classic: Rand), Abspann nach dem letzten Level (GRATULATION)
 ; Stufe 9: Kapseln aus zerstoerten Steinen (B breit, S langsam, L Leben, M Mehrfachball), mit dem Schlaeger fangen
 ; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
 ;          (unzerstoerbar); Levelname beim Start; Level geschafft -> naechstes Level, nach dem letzten wieder Level 1
@@ -125,6 +126,7 @@ b2y0        equ VARS+0xE7
 b2x1        equ VARS+0xE8
 b2y1        equ VARS+0xE9
 b2data      equ VARS+0xEA   ; 9 Bytes: Zustand des zweiten Balls (wie bx_l .. bstate)
+flashc      equ VARS+0xF3   ; Verlustblitz: Restbilder
 bigbuf      equ VARS+0x100  ; 4 Kacheln fuer Grossschrift (32 Bytes)
 
 BRICK_Y0    equ 40          ; BRICK_ROW0 * 8
@@ -134,6 +136,7 @@ AUTOPLAY    equ 0           ; 1 = Testbau: Schlaeger folgt dem Ball, Auto-Start
 NOBRICKS    equ 0           ; 1 = Testbau: Ball fliegt durch die Steine
 SPEEDUP     equ 1           ; 0 = Testbau: Balltempo bleibt konstant
 LEVELS      equ 1           ; 0 = Testbau: immer Level 1, keine Levelmeldung
+OUTRO       equ 1           ; 0 = Testbau: nach dem letzten Level wieder Level 1
 POWERUPS    equ 1           ; 0 = Testbau: keine Kapseln
 TITLE       equ 1           ; 0 = Testbau: direkt ins Spiel (ohne Titelbild)
 LIVES_START equ 3
@@ -257,6 +260,7 @@ mw_snd: push bc
         call snd_update
         pop bc
         djnz mw_snd
+        call fl_flash
         ld a,(gstate)
         or a
         jr z,m_play
@@ -1765,6 +1769,8 @@ lose_life:
         ld (spd),a
         ld (balhits),a
         call pu_reset
+        ld a,FLASH_N
+        ld (flashc),a
         call lives_both
         ld a,(lives)
         or a
@@ -1807,6 +1813,11 @@ ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf 
         inc a
         cp NLEVELS
         jr c,ev_lv
+        if OUTRO
+        ld a,(gstate)
+        or a
+        jp z,outro
+        endif
         xor a
 ev_lv:  ld (level),a
         ld a,(gstate)
@@ -2907,6 +2918,78 @@ pc_life:
         ld (lives),a
         call lives_both
 pc_end: jp fx_pu
+
+
+; ===========================================================================
+; Stufe 10: Verlustblitz, Abspann
+; ===========================================================================
+FLASH_N     equ 12
+
+; je Bild: Palette-Eintrag 8 (Hintergrund Spielfeld) rot -> schwarz; ohne ULAplus der Rand
+fl_flash:
+        ld a,(flashc)
+        or a
+        ret z
+        dec a
+        ld (flashc),a
+        ld e,a
+        ld d,0
+        ld a,(mode_plus)
+        or a
+        jr z,ff_cls
+        ld hl,flash_tab
+        add hl,de
+        ld e,(hl)
+        ld bc,0xBF3B
+        ld a,8
+        out (c),a
+        ld bc,0xFF3B
+        ld a,e
+        out (c),a
+        ret
+ff_cls: ld a,e
+        or a
+        jr z,ff_bord
+        ld a,2                  ; rot
+ff_bord:
+        out (0xFE),a
+        ret
+flash_tab: db 0x00,0x04,0x04,0x08,0x08,0x0C,0x0C,0x10,0x14,0x18,0x1C,0x1C
+
+; Abspann: alle Level geschafft
+outro:
+        xor a
+        ld (bstate),a
+        ld (spd),a
+        ld (balhits),a
+        ld (level),a
+        ld (lvlmsg),a           ; keine Levelmeldung
+        ld hl,brickmap          ; auch Metallsteine weg
+        ld de,brickmap+1
+        ld bc,BRICK_ROWS*BRICK_COLS-1
+        ld (hl),a
+        ldir
+        call draw_all           ; leeres Spielfeld
+        ld a,1
+        ld (gstate),a
+        ld hl,s_win1
+        ld b,11
+        ld c,10
+        call text_both
+        ld hl,s_win2
+        ld b,13
+        ld c,6
+        call text_both
+        ld hl,s_again
+        ld b,16
+        ld c,5
+        call text_both
+        ld hl,s_menu
+        ld b,18
+        ld c,11
+        jp text_both
+s_win1:     db "GRATULATION!",0
+s_win2:     db "ALLE LEVEL GESCHAFFT",0
 
         include "caps.inc"
 
