@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 8
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 9
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 9: Kapseln aus zerstoerten Steinen (B breit, S langsam, L Leben, M Mehrfachball), mit dem Schlaeger fangen
 ; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
 ;          (unzerstoerbar); Levelname beim Start; Level geschafft -> naechstes Level, nach dem letzten wieder Level 1
 ; Stufe 7: AY-Sound (3 Kanaele, Sequenzen aus sound.inc): Steine je Reihe, Wand, Schlaeger, Verlust, Level,
@@ -104,6 +105,26 @@ tprev       equ VARS+0xCB   ; Taste T vorher
 dcnt        equ VARS+0xCC   ; Demo: Bilder bis zum Start
 dhit        equ VARS+0xCD   ; Demo: Schlaegertreffer (wechselt die Zielstelle)
 pbattr      equ VARS+0xCE   ; Attribut fuer Grossschrift
+pw          equ VARS+0xD4   ; Schlaegerbreite 32 / 48
+padmax      equ VARS+0xD5   ; groesste Schlaeger-x
+slowcnt     equ VARS+0xD6   ; Schlaegertreffer mit langsamem Ball
+cap_on      equ VARS+0xD7   ; Kapsel faellt
+cap_col     equ VARS+0xD8   ; Zelle links
+cap_y       equ VARS+0xD9   ; Pixelzeile oben
+cap_type    equ VARS+0xDA   ; 0 B, 1 S, 2 L, 3 M
+rnd         equ VARS+0xDB
+b2on        equ VARS+0xDC   ; zweiter Ball im Spiel
+b2ctx       equ VARS+0xDD   ; 1 = gerade wird der zweite Ball bewegt
+p_last      equ VARS+0xDE
+capc0       equ VARS+0xE2   ; gezeichnete Kapsel (Zelle, Zeile) im Puffer Bank 5 / 7; Zeile 0xFF = keine
+capy0       equ VARS+0xE3
+capc1       equ VARS+0xE4
+capy1       equ VARS+0xE5
+b2x0        equ VARS+0xE6   ; gezeichneter zweiter Ball je Puffer
+b2y0        equ VARS+0xE7
+b2x1        equ VARS+0xE8
+b2y1        equ VARS+0xE9
+b2data      equ VARS+0xEA   ; 9 Bytes: Zustand des zweiten Balls (wie bx_l .. bstate)
 bigbuf      equ VARS+0x100  ; 4 Kacheln fuer Grossschrift (32 Bytes)
 
 BRICK_Y0    equ 40          ; BRICK_ROW0 * 8
@@ -113,6 +134,7 @@ AUTOPLAY    equ 0           ; 1 = Testbau: Schlaeger folgt dem Ball, Auto-Start
 NOBRICKS    equ 0           ; 1 = Testbau: Ball fliegt durch die Steine
 SPEEDUP     equ 1           ; 0 = Testbau: Balltempo bleibt konstant
 LEVELS      equ 1           ; 0 = Testbau: immer Level 1, keine Levelmeldung
+POWERUPS    equ 1           ; 0 = Testbau: keine Kapseln
 TITLE       equ 1           ; 0 = Testbau: direkt ins Spiel (ohne Titelbild)
 LIVES_START equ 3
 EVT_LEVEL   equ 1
@@ -130,6 +152,7 @@ PAD_ROW     equ 22
 PAD_MIN     equ 16
 PAD_MAX     equ 208
 PAD_START   equ 112
+PW_WIDE     equ 48
 PAD_SPD1    equ 2           ; Schlaegertempo (Pixel/Bild) - Anfang
 PAD_SPD2    equ 3           ; nach PAD_T2 Bildern
 PAD_SPD3    equ 4           ; nach PAD_T3 Bildern
@@ -169,6 +192,7 @@ start:
         xor a
         ld (level),a
         ld (lvlmsg),a
+        call pu_reset
         call refill_bricks
         if AUTOPLAY
         xor a
@@ -423,6 +447,10 @@ draw_all:
         ld a,0xFF
         ld (oby0),a
         ld (oby1),a
+        ld (capy0),a
+        ld (capy1),a
+        ld (b2y0),a
+        ld (b2y1),a
         ld a,(pagebits)
         and 8
         jr z,da_7first          ; Bank 5 angezeigt -> zuerst Bank 7 (verdeckt)
@@ -742,6 +770,9 @@ fl_inp:
         call autoplay
         endif
         call ball_update
+        if POWERUPS
+        call pu_logic
+        endif
         ld a,(pagebits)
         and 8
         ld hl,oldx0
@@ -762,6 +793,9 @@ fl_have:
         ld a,(ix+0)
         call ball_xor
 fl_noball:
+        if POWERUPS
+        call pu_erase
+        endif
         xor a
         ld (p_flag),a
         pop hl
@@ -781,7 +815,12 @@ fl_noball:
         ld (ix+1),a
         ld b,a
         ld a,(bx_h)
+        if POWERUPS
+        call ball_xor
+        jp pu_draw
+        else
         jp ball_xor
+        endif
 
 ; Sinclair IF2 Joystick 1: Taste 6 = links (Bit 4), 7 = rechts (Bit 3) an Port 0xEFFE
 read_input:
@@ -832,9 +871,11 @@ ri_move:
         bit 7,c
         jr nz,ri_left
         add a,b
-        cp PAD_MAX+1
+        ld hl,padmax
+        cp (hl)
         jr c,ri_store
-        ld a,PAD_MAX
+        jr z,ri_store
+        ld a,(hl)
         jr ri_store
 ri_left:
         sub b
@@ -859,11 +900,30 @@ put_pad:
         rrca
         and 0x1F
         ld c,a                  ; C = erste Spalte
-        ld d,5
+        ld a,(p_flag)
+        or a
+        ld a,(pw)
+        jr nz,pp_w
+        ld a,PW_WIDE            ; loeschen: immer die groesste Breite
+pp_w:   rrca
+        rrca
+        rrca
+        and 0x1F
+        ld d,a                  ; D = Zellen ohne Verschiebung
+        ld a,0xFF
+        ld (p_last),a
         ld a,e
         or a
-        jr nz,pp_go
-        dec d                   ; Verschiebung 0 -> nur 4 Zellen
+        jr z,pp_sh0
+        inc d
+        ld a,d
+        dec a
+        ld (p_last),a           ; letzte Zelle bekommt die rechte Maske
+pp_sh0: ld a,30
+        sub c
+        cp d
+        jr nc,pp_go
+        ld d,a                  ; nicht in die rechte Wand
 pp_go:
         xor a
         ld (p_k),a
@@ -874,7 +934,8 @@ pp_cell:
         ld a,(p_k)
         or a
         jr z,pp_first
-        cp 4
+        ld hl,p_last
+        cp (hl)
         ld a,0xFF
         jr nz,pp_have
         ld hl,mask_right
@@ -1000,8 +1061,11 @@ load_vec:
         ret
 
 bu_follow:
-        ld a,(padx)
-        add a,14
+        ld a,(pw)
+        srl a
+        sub 2
+        ld hl,padx
+        add a,(hl)
         ld (bx_h),a
         ld a,BALL_Y0
         ld (by_h),a
@@ -1086,8 +1150,8 @@ bu_yb:  ld b,a                  ; B = by_h
         cp c
         jp c,bu_nopad           ; Ball rechts von ... links vom Schlaeger
         jp z,bu_nopad
-        ld a,c
-        add a,32
+        ld a,(pw)
+        add a,c
         ld c,a
         ld a,(bx_h)
         cp c
@@ -1097,14 +1161,29 @@ bu_yb:  ld b,a                  ; B = by_h
         ld hl,padx
         sub (hl)
         jr c,bu_z0
+        ld c,a
+        ld a,(pw)
         cp 32
-        jr c,bu_zok
+        ld a,c
+        jr nz,bu_zw
+        cp 32
+        jr c,bu_zn
         ld a,31
+bu_zn:  srl a
+        srl a
+        jr bu_zok
+bu_zw:  cp 48                   ; breit: Zone = Versatz / 6
+        jr c,bu_zw1
+        ld a,47
+bu_zw1: ld c,0
+bu_zw2: sub 6
+        jr c,bu_zw3
+        inc c
+        jr bu_zw2
+bu_zw3: ld a,c
         jr bu_zok
 bu_z0:  xor a
-bu_zok: srl a
-        srl a
-        add a,a
+bu_zok: add a,a
         add a,a                 ; * 4 Bytes je Zone
         ld b,a
         if SPEEDUP
@@ -1132,6 +1211,16 @@ bu_spdn:
         if SPEEDUP
         ld hl,spd
         add a,(hl)
+        ld hl,slowcnt           ; langsamer Ball: zwei Stufen tiefer
+        ld c,(hl)
+        inc c
+        dec c
+        jr z,bu_nsl
+        dec (hl)
+        sub 2
+        jr nc,bu_nsl
+        xor a
+bu_nsl:
         endif
         ld e,b
         call tier_ptr
@@ -1153,6 +1242,36 @@ bu_nopad:
         ld a,(by_h)
         cp BALL_LOST
         ret c
+        if POWERUPS
+        ld a,(b2ctx)
+        or a
+        jr z,bu_m1
+        xor a                   ; zweiter Ball unten raus: einfach weg
+        ld (b2on),a
+        ret
+bu_m1:  ld a,(b2on)
+        or a
+        jr z,bu_m2
+        xor a                   ; Hauptball weg, zweiter Ball wird zum Hauptball
+        ld (b2on),a
+        ld hl,b2data
+        ld de,bx_l
+        ld bc,9
+        ldir
+        ld hl,obx0              ; Zeichenplaetze tauschen (die alten Bilder muessen noch weg)
+        ld de,b2x0
+        ld b,4
+bu_sw:  ld a,(de)
+        ld c,(hl)
+        ld (hl),a
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        djnz bu_sw
+        ret
+bu_m2:
+        endif
         xor a                   ; unten raus: Leben verloren, Ball zurueck auf den Schlaeger
         ld (bstate),a
         call lose_life
@@ -1258,9 +1377,11 @@ autoplay:
         cp PAD_MIN
         jr nc,ap_1
 ap_min: ld a,PAD_MIN
-ap_1:   cp PAD_MAX+1
+ap_1:   ld hl,padmax
+        cp (hl)
         jr c,ap_2
-        ld a,PAD_MAX
+        jr z,ap_2
+        ld a,(hl)
 ap_2:   ld (padx),a
         ret
         endif
@@ -1387,6 +1508,9 @@ bh_nospd:
         ld a,1
         ld (bh_any),a
         call erase_brick
+        if POWERUPS
+        call pu_spawn
+        endif
 bh_next:
         ld a,(bh_c1)
         ld b,a
@@ -1427,6 +1551,10 @@ bh_none:
 
 ; Stein (bh_r, bh_c) als normalen Reihenstein neu zeichnen (beide Puffer)
 redraw_brick:
+        call cap_toggle
+        call redraw_brick_r
+        jp cap_toggle
+redraw_brick_r:
         ld a,0x40
         ld (dbase),a
         ld a,0x58
@@ -1448,6 +1576,10 @@ rb_one: ld a,(bh_r)
 
 ; Stein (bh_r, bh_c) aus beiden Puffern loeschen (Bitmap leer, Attribut = Hintergrund)
 erase_brick:
+        call cap_toggle
+        call erase_brick_r
+        jp cap_toggle
+erase_brick_r:
         ld a,0x40
         ld (dbase),a
         ld a,0x58
@@ -1632,6 +1764,7 @@ lose_life:
         xor a
         ld (spd),a
         ld (balhits),a
+        call pu_reset
         call lives_both
         ld a,(lives)
         or a
@@ -1668,6 +1801,7 @@ events:
         jp text_both
 ev_level:                       ; alle Steine weg: neues Brett, Ball wieder auf den Schlaeger
         call fx_clear
+        call pu_reset
         if LEVELS
         ld a,(level)
         inc a
@@ -1765,6 +1899,7 @@ to_title:
         ld (balhits),a
         ld (evt),a
         ld (dcnt),a
+        call pu_reset
         call refill_bricks
         jp draw_all
 
@@ -1782,7 +1917,8 @@ new_game:
         ld (gstate),a
         ld (evt),a
         ld (level),a
-        inc a
+        call pu_reset
+        ld a,1
         ld (lvlmsg),a
         ld (firprev),a          ; das Feuer dieses Drucks startet den Ball nicht
         call refill_bricks
@@ -1814,9 +1950,11 @@ demo_pad:
         cp PAD_MIN
         jr nc,dp_1
 dp_min: ld a,PAD_MIN
-dp_1:   cp PAD_MAX+1
+dp_1:   ld hl,padmax
+        cp (hl)
         jr c,dp_2
-        ld a,PAD_MAX
+        jr z,dp_2
+        ld a,(hl)
 dp_2:   ld b,a                  ; Ziel
         ld a,(padx)
         cp b
@@ -2328,6 +2466,15 @@ fx_over:
         ld a,1
         call snd_play
         jp fx_end
+fx_pu:
+        push af
+        push bc
+        push de
+        push hl
+        ld hl,sq_pu
+        ld a,2
+        call fx_play
+        jp fx_end
 fx_blip:
         push af
         push bc
@@ -2492,6 +2639,276 @@ pal_plus:
 
 font:
         include "font.inc"
+
+; ===========================================================================
+; Stufe 9: Kapseln und Power-ups
+; ===========================================================================
+; Alles zuruecksetzen (neues Spiel / Level / Leben verloren)
+pu_reset:
+        ld a,PW_WIDE-16
+        ld (pw),a
+        ld a,PAD_MAX
+        ld (padmax),a
+        xor a
+        ld (slowcnt),a
+        ld (cap_on),a
+        ld (b2on),a
+        ld (b2ctx),a
+        ret
+
+rand:   ld a,(rnd)
+        ld b,a
+        add a,a
+        add a,a
+        add a,b
+        ld b,a
+        ld a,(frame)
+        add a,b
+        inc a
+        ld (rnd),a
+        ret
+
+; nach einem zerstoerten Stein (bh_r, bh_c): vielleicht faellt eine Kapsel
+pu_spawn:
+        ld a,(gstate)
+        or a
+        ret nz
+        ld a,(cap_on)
+        or a
+        ret nz
+        ld a,(capy0)
+        ld b,a
+        ld a,(capy1)
+        and b
+        inc a
+        ret nz                  ; alte Bilder noch nicht entfernt
+        call rand
+        srl a
+        srl a
+        srl a
+        cp 6                    ; etwa jeder fuenfte Stein
+        ret nc
+        call rand
+        and 7
+        ld e,a
+        ld d,0
+        ld hl,cap_tab
+        add hl,de
+        ld a,(hl)
+        ld (cap_type),a
+        ld a,(bh_c)
+        add a,a
+        add a,BRICK_COL0
+        ld (cap_col),a
+        ld a,(bh_r)
+        add a,a
+        add a,a
+        add a,a
+        add a,BRICK_Y0
+        ld (cap_y),a
+        ld a,1
+        ld (cap_on),a
+        ret
+cap_tab: db 0,0,0,1,1,3,3,2
+
+; Kapsel B = A (Pixelzeile), C = Zelle, Puffer aus dbase: per XOR zeichnen/loeschen
+cap_xor:
+        ld a,(cap_type)
+        add a,a
+        add a,a
+        add a,a
+        add a,a
+        ld e,a
+        ld d,0
+        ld hl,cap_spr
+        add hl,de
+        ex de,hl
+        ld a,8
+        ld (p_k),a
+        jp bxo_loop
+
+; Kapselbilder in beiden Puffern wechseln (vor/nach dem Zeichnen von Steinen)
+cap_toggle:
+        ld a,0x40
+        ld (dbase),a
+        ld a,(capy0)
+        cp 0xFF
+        jr z,ct_1
+        ld b,a
+        ld a,(capc0)
+        ld c,a
+        call cap_xor
+ct_1:   ld a,0xC0
+        ld (dbase),a
+        ld a,(capy1)
+        cp 0xFF
+        ret z
+        ld b,a
+        ld a,(capc1)
+        ld c,a
+        jp cap_xor
+
+; alte Bilder (zweiter Ball, Kapsel) im Zeichenpuffer entfernen; IX = Platz dieses Puffers
+pu_erase:
+        ld a,(ix+0x48)
+        cp 0xFF
+        jr z,pe_c
+        ld b,a
+        ld a,(ix+0x47)
+        call ball_xor
+        ld (ix+0x48),0xFF
+pe_c:   ld a,(ix+0x44)
+        cp 0xFF
+        ret z
+        ld b,a
+        ld c,(ix+0x43)
+        call cap_xor
+        ld (ix+0x44),0xFF
+        ret
+
+; neue Bilder zeichnen
+pu_draw:
+        ld a,(b2on)
+        or a
+        jr z,pd_cap
+        ld a,(b2data+1)
+        ld (ix+0x47),a
+        ld a,(b2data+3)
+        ld (ix+0x48),a
+        ld b,a
+        ld a,(b2data+1)
+        call ball_xor
+pd_cap: ld a,(cap_on)
+        or a
+        ret z
+        ld a,(cap_col)
+        ld (ix+0x43),a
+        ld c,a
+        ld a,(cap_y)
+        ld (ix+0x44),a
+        ld b,a
+        jp cap_xor
+
+; zweiter Ball und Kapsel bewegen
+pu_logic:
+        ld a,(gstate)
+        or a
+        ret nz
+        ld a,(b2on)
+        or a
+        jr z,pl_cap
+        call b2_swap
+        ld a,1
+        ld (b2ctx),a
+        call ball_update
+        xor a
+        ld (b2ctx),a
+        call b2_swap
+pl_cap: ld a,(cap_on)
+        or a
+        ret z
+        ld hl,cap_y
+        inc (hl)
+        ld a,(hl)
+        add a,8
+        cp 176                  ; Schlaegerzeile erreicht
+        ret c
+        xor a
+        ld (cap_on),a
+        ld a,(cap_col)
+        add a,a
+        add a,a
+        add a,a
+        ld c,a                  ; x der Kapsel
+        ld a,(padx)
+        ld b,a
+        ld a,c
+        add a,16
+        cp b
+        ret c
+        ret z                   ; links vom Schlaeger
+        ld a,(pw)
+        add a,b
+        ld b,a
+        ld a,c
+        cp b
+        ret nc                  ; rechts vom Schlaeger
+        jp pu_catch
+
+b2_swap:
+        ld hl,bx_l
+        ld de,b2data
+        ld b,9
+b2s_l:  ld a,(de)
+        ld c,(hl)
+        ld (hl),a
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        djnz b2s_l
+        ret
+
+; Kapsel gefangen
+pu_catch:
+        ld a,(cap_type)
+        or a
+        jr z,pc_wide
+        dec a
+        jr z,pc_slow
+        dec a
+        jr z,pc_life
+        ld a,(bstate)           ; Mehrfachball: nur wenn der Ball fliegt und noch keiner da ist
+        or a
+        jr z,pc_end
+        ld a,(b2on)
+        or a
+        jr nz,pc_end
+        ld hl,bx_l
+        ld de,b2data
+        ld bc,9
+        ldir
+        ld hl,(b2data+4)        ; zweiter Ball fliegt in die Gegenrichtung
+        ld a,h
+        or l
+        jr nz,pc_neg
+        ld hl,BALL_VX
+        jr pc_set
+pc_neg: xor a
+        sub l
+        ld l,a
+        ld a,0
+        sbc a,h
+        ld h,a
+pc_set: ld (b2data+4),hl
+        ld a,1
+        ld (b2on),a
+        jr pc_end
+pc_wide:
+        ld a,PW_WIDE
+        ld (pw),a
+        ld a,PAD_MAX-16
+        ld (padmax),a
+        ld a,(padx)
+        cp PAD_MAX-15
+        jr c,pc_end
+        ld a,PAD_MAX-16
+        ld (padx),a
+        jr pc_end
+pc_slow:
+        ld a,6
+        ld (slowcnt),a
+        jr pc_end
+pc_life:
+        ld a,(lives)
+        cp 9
+        jr nc,pc_end
+        inc a
+        ld (lives),a
+        call lives_both
+pc_end: jp fx_pu
+
+        include "caps.inc"
 
 code_end:
         end start

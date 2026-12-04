@@ -63,12 +63,12 @@ Reihenabhängige Trefferklänge, Wand/Schläger, Verlust- und Level-Jingle, Tite
 Level nach Originalvorgabe nachgebaut, bis zu 12-18 Level als Textkarten (`levels/*.level`, Build-Skript erzeugt Tabellen): Formen, Lücken, unzerstörbare Steine (Metall), 2-Treffer-Steine. Level-Name im Kopf anzeigen.
 
 - 2.Meilenstein
-- State: InProgress
+- State: Done
 
 **Stufe 9 – Extras (Power-Ups)** *(Auswahl später, vor dem Bau klären)*
 Fallende Kapseln: breiter Schläger, Mehrfachball, Ball langsam, Laser, Extraleben, Klebeschläger. Nur so viele, wie die Steuerung (nur Feuer) verträgt – Überladenes streichen.
 
-- State: Open
+- State: InProgress
 
 **Stufe 10 – Feinschliff (Zwei-Spieler-Modus später/optional)**
 ULAplus-Farbverläufe, Todesblitz über die Spielfläche, Abspann, Zeitmessung (Bildbudget je Frame prüfen, Profil nach Funktionen), Intro-GIF.
