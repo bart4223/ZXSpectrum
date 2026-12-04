@@ -7,7 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
-; Stufe 10: Verlustblitz (Palette Spielfeld-Hintergrund, Classic: Rand), Abspann nach dem letzten Level (GRATULATION)
+; Stufe 10: Verlustblitz (Rahmen/Waende rot, Classic: Rand), Abspann nach dem letzten Level (GRATULATION)
 ; Stufe 9: Kapseln aus zerstoerten Steinen (B breit, S langsam, L Leben, M Mehrfachball), mit dem Schlaeger fangen
 ; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
 ;          (unzerstoerbar); Levelname beim Start; Level geschafft -> naechstes Level, nach dem letzten wieder Level 1
@@ -254,13 +254,17 @@ mwait:  halt
         ld a,(frame)
         cp b
         jr z,mwait
+        push af
+        push bc
+        call fl_flash           ; Palette gleich nach dem Bildinterrupt (Austastluecke)
+        pop bc
+        pop af
         sub b                   ; vergangene Bilder (normal 1) - Klang laeuft im Bildtakt weiter
         ld b,a
 mw_snd: push bc
         call snd_update
         pop bc
         djnz mw_snd
-        call fl_flash
         ld a,(gstate)
         or a
         jr z,m_play
@@ -2925,7 +2929,7 @@ pc_end: jp fx_pu
 ; ===========================================================================
 FLASH_N     equ 12
 
-; je Bild: Palette-Eintrag 8 (Hintergrund Spielfeld) rot -> schwarz; ohne ULAplus der Rand
+; je Bild: Palette-Eintrag 32 (Waende = grauer Rahmen) rot -> grau; ohne ULAplus der Rand
 fl_flash:
         ld a,(flashc)
         or a
@@ -2941,7 +2945,7 @@ fl_flash:
         add hl,de
         ld e,(hl)
         ld bc,0xBF3B
-        ld a,8
+        ld a,32                 ; Palette 32 = Wandfarbe (grauer Rahmen)
         out (c),a
         ld bc,0xFF3B
         ld a,e
@@ -2954,7 +2958,7 @@ ff_cls: ld a,e
 ff_bord:
         out (0xFE),a
         ret
-flash_tab: db 0x00,0x04,0x04,0x08,0x08,0x0C,0x0C,0x10,0x14,0x18,0x1C,0x1C
+flash_tab: db 0x92,0x92,0x76,0x75,0x75,0x55,0x59,0x39,0x39,0x38,0x1C,0x1C
 
 ; Abspann: alle Level geschafft
 outro:
