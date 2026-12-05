@@ -74,7 +74,7 @@ Fallende Kapseln: breiter Schläger, Mehrfachball, Ball langsam, Laser, Extraleb
 ULAplus-Farbverläufe, Todesblitz über die Spielfläche, Abspann, Zeitmessung (Bildbudget je Frame prüfen, Profil nach Funktionen), Intro-GIF.
 
 - 3.Meilenstein
-- State: InProgress
+- State: Done
 
 ** Stufe 11 - Zwei-Spieler-Modus-Abwechselnd (Hot-Seat) **
 Jeder Spieler hat eigene Steine, eigenen Level, Punkte und Leben. Nach jedem verlorenen Leben ist der andere dran.
@@ -84,7 +84,7 @@ Das Menü bekommt eine Zeile „1 oder 2 Spieler“.
 Der Aufwand ist moderat: Spielzustand pro Spieler sichern und wiederherstellen.
 
 - 4.Meilenstein
-- State: Open
+- State: InProgress
 
 ## Technische Risiken
 

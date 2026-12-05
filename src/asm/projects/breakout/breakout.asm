@@ -1,5 +1,5 @@
 ; ===========================================================================
-; BREAKOUT fuer den ZX Spectrum 128K - Stufe 10
+; BREAKOUT fuer den ZX Spectrum 128K - Stufe 11
 ; Geruest: ULAplus (blind), Doppelpuffer, HUD, Waende, 14x8 Steine (16x8 px)
 ; Stufe 1: Schlaeger (32 px, pixelgenau) mit Joystick 1 (Sinclair IF2: 6=links, 7=rechts)
 ; Stufe 2: Ball 4x4 (1-Pixel-Bewegung, 8.8-Festkomma), klebt am Schlaeger, Feuer (0) startet,
@@ -7,6 +7,8 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 11: Zwei Spieler abwechselnd (Hot-Seat): Menuezeile SPIELER 1/2, je Spieler eigenes Brett/Level/Punkte/Leben,
+;           Wechsel nach jedem verlorenen Leben, Joystick 2 (Tasten 1/2/5) zusaetzlich, Sieger am Ende
 ; Stufe 10: Verlustblitz (Waende = grauer Rahmen kurz rot, per Attribut), Abspann nach dem letzten Level (GRATULATION)
 ; Stufe 9: Kapseln aus zerstoerten Steinen (B breit, S langsam, L Leben, M Mehrfachball), mit dem Schlaeger fangen
 ; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
@@ -126,6 +128,8 @@ b2y0        equ VARS+0xE7
 b2x1        equ VARS+0xE8
 b2y1        equ VARS+0xE9
 b2data      equ VARS+0xEA   ; 9 Bytes: Zustand des zweiten Balls (wie bx_l .. bstate)
+nplay       equ VARS+0xF4   ; 1 oder 2 Spieler
+cur         equ VARS+0xF5   ; aktiver Spieler 0/1
 flashc      equ VARS+0xF3   ; Verlustblitz: Restbilder
 bigbuf      equ VARS+0x100  ; 4 Kacheln fuer Grossschrift (32 Bytes)
 
@@ -142,6 +146,7 @@ TITLE       equ 1           ; 0 = Testbau: direkt ins Spiel (ohne Titelbild)
 LIVES_START equ 3
 EVT_LEVEL   equ 1
 EVT_OVER    equ 2
+EVT_SWITCH  equ 3
 
 BALL_XMIN   equ 16
 BALL_XMAX   equ 236         ; 240 - 4
@@ -195,6 +200,9 @@ start:
         xor a
         ld (level),a
         ld (lvlmsg),a
+        ld (cur),a
+        inc a
+        ld (nplay),a
         call pu_reset
         call refill_bricks
         if AUTOPLAY
@@ -505,7 +513,12 @@ draw_screen:
         ld a,(gstate)
         cp 3
         jr z,ds_hudt            ; Titelbild: nur Rekord im Kopf
-        ld hl,s_punkte
+        ld a,(nplay)
+        cp 2
+        jr nz,ds_h1
+        call hud2_draw          ; zu zweit: beide Spieler im Kopf
+        jr ds_fill22
+ds_h1:  ld hl,s_punkte
         ld b,0
         ld c,0
         ld a,(at_cur+1)
@@ -521,6 +534,7 @@ ds_hudt:
         ld c,20
         ld a,(at_cur+1)
         call print_str
+ds_fill22:
         ld a,(abase)
         add a,2
         ld h,a
@@ -531,10 +545,14 @@ ds_hudt:
         ld a,(gstate)
         cp 3
         jr z,ds_noscore
+        ld a,(nplay)
+        cp 2
+        jr z,ds_walls
         call print_score
         call print_lives
 ds_noscore:
         call print_hi
+ds_walls:
         call draw_walls
         call draw_bricks
         ld a,(gstate)
@@ -832,6 +850,20 @@ read_input:
         in a,(0xFE)
         cpl
         ld b,a
+        ld a,(nplay)
+        cp 2
+        jr nz,ri_j1
+        ld a,0xF7               ; zu zweit zusaetzlich Joystick 2: Taste 1 links, 2 rechts
+        in a,(0xFE)
+        cpl
+        ld c,a
+        bit 0,c
+        jr z,ri_j2a
+        set 4,b
+ri_j2a: bit 1,c
+        jr z,ri_j1
+        set 3,b
+ri_j1:
         bit 4,b
         jr z,ri_noleft
         ld c,0xFF
@@ -1004,10 +1036,7 @@ bu_real:
         ld (autocnt),a
         jr bu_launch
         endif
-        ld a,0xEF               ; Feuer = Taste 0 (Bit 0), Flanke
-        in a,(0xFE)
-        cpl
-        and 1
+        call get_fire           ; Feuer = Taste 0 (Bit 0), Flanke
         ld b,a
         ld a,(firprev)
         ld c,a
@@ -1079,10 +1108,7 @@ bu_follow:
         ret
 
 bu_fly:
-        ld a,0xEF
-        in a,(0xFE)
-        cpl
-        and 1
+        call get_fire
         ld (firprev),a
         ; --- X-Schritt ---
         ld hl,(bx_l)
@@ -1646,6 +1672,9 @@ score_both:
         ld a,(gstate)
         cp 3
         ret z                   ; Titelbild: kein Punktestand im Kopf
+        ld a,(nplay)
+        cp 2
+        jp z,hud2_both
         ld a,0x40
         ld (dbase),a
         ld a,0x58
@@ -1724,6 +1753,9 @@ print_lives:
 
 ; Leben in beide Puffer zeichnen
 lives_both:
+        ld a,(nplay)
+        cp 2
+        jp z,hud2_both
         ld a,0x40
         ld (dbase),a
         ld a,0x58
@@ -1772,10 +1804,29 @@ lose_life:
         ld a,FLASH_N
         ld (flashc),a
         call lives_both
+        ld a,(nplay)
+        cp 2
+        jr nz,ll_1p
+        ld a,(p_ctx+115)        ; Leben des anderen Spielers
+        ld b,a
         ld a,(lives)
         or a
+        jr nz,ll_alive
+        ld a,b
+        or a
+        jr nz,ll_sw             ; ich bin raus, der andere lebt -> Wechsel
+        jr ll_end               ; beide raus
+ll_alive:
+        ld a,b
+        or a
+        jp z,fx_lost            ; der andere ist raus: weiterspielen
+ll_sw:  ld a,EVT_SWITCH
+        ld (evt),a
+        jp fx_lost
+ll_1p:  ld a,(lives)
+        or a
         jp nz,fx_lost
-        ld a,EVT_OVER
+ll_end: ld a,EVT_OVER
         ld (evt),a
         ret
 
@@ -1790,6 +1841,8 @@ events:
         ld a,b
         cp EVT_LEVEL
         jr z,ev_level
+        cp EVT_SWITCH
+        jp z,ev_switch
         ld a,1                  ; Spielende
         ld (gstate),a
         call fx_over
@@ -1797,6 +1850,7 @@ events:
         ld b,14
         ld c,11
         call text_both
+        call winner_text
         ld hl,s_again
         ld b,16
         ld c,5
@@ -1933,7 +1987,24 @@ new_game:
         ld (lvlmsg),a
         ld (firprev),a          ; das Feuer dieses Drucks startet den Ball nicht
         call refill_bricks
-        jp draw_all
+        xor a
+        ld (cur),a
+        ld a,(nplay)
+        cp 2
+        jr nz,ng_go
+        call swap_ctx           ; Spieler 1 sichern, Spieler 2 frisch aufbauen, Spieler 1 zurueckholen
+        call ng_init
+        call swap_ctx
+ng_go:  jp draw_all
+
+ng_init:
+        ld a,LIVES_START
+        ld (lives),a
+        xor a
+        ld (scorel),a
+        ld (scoreh),a
+        ld (level),a
+        jp refill_bricks
 
 
 ; ===========================================================================
@@ -2004,15 +2075,30 @@ menu_input:
         and 6                   ; hoch oder runter
         jr z,mn_lr
         ld a,(msel)
-        xor 1
-        ld (msel),a
+        bit 1,c                 ; hoch (9)
+        jr nz,mn_up
+        inc a                   ; runter (8)
+        cp 3
+        jr c,mn_sm
+        xor a
+        jr mn_sm
+mn_up:  or a
+        jr nz,mn_u1
+        ld a,3
+mn_u1:  dec a
+mn_sm:  ld (msel),a
         jp menu_refresh
 mn_lr:  bit 4,c                 ; links
         jr nz,mn_dec
         bit 3,c                 ; rechts
         ret z
         ld a,(msel)
-        or a
+        cp 2
+        jr nz,mn_r1
+        ld a,2                  ; Zeile Spieler: rechts = 2
+        ld (nplay),a
+        jp menu_refresh
+mn_r1:  or a
         ld a,(tempo)
         jr nz,mn_vinc
         cp 2
@@ -2027,7 +2113,12 @@ mn_vinc:
         inc a
         jr mn_setvol
 mn_dec: ld a,(msel)
-        or a
+        cp 2
+        jr nz,mn_d1
+        ld a,1                  ; Zeile Spieler: links = 1
+        ld (nplay),a
+        jp menu_refresh
+mn_d1:  or a
         ld a,(tempo)
         jr nz,mn_vdec
         or a
@@ -2097,26 +2188,26 @@ menu_cells:
         or a
         jr nz,to_m1
         ld hl,s_mark
-to_m1:  ld b,15
+to_m1:  ld b,14
         ld c,7
         ld a,(at_cur+1)
         call print_str
-        ld hl,s_nomark
         ld a,(msel)
-        or a
-        jr z,to_m2
+        cp 1
         ld hl,s_mark
-to_m2:  ld b,17
+        jr z,to_m2
+        ld hl,s_nomark
+to_m2:  ld b,16
         ld c,7
         ld a,(at_cur+1)
         call print_str
         ld hl,s_tempo
-        ld b,15
+        ld b,14
         ld c,9
         ld a,(at_cur+1)
         call print_str
         ld hl,s_ton
-        ld b,17
+        ld b,16
         ld c,9
         ld a,(at_cur+1)
         call print_str
@@ -2128,7 +2219,7 @@ to_m2:  ld b,17
         ld d,0
         ld hl,s_tn
         add hl,de
-        ld b,15
+        ld b,14
         ld c,17
         ld a,(at_cur+1)
         call print_str
@@ -2144,7 +2235,31 @@ to_m2:  ld b,17
         xor a
         ld (numbuf+3),a
         ld hl,numbuf
-to_v:   ld b,17
+to_v:   ld b,16
+        ld c,17
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(msel)
+        cp 2
+        ld hl,s_mark
+        jr z,to_m3
+        ld hl,s_nomark
+to_m3:  ld b,18
+        ld c,7
+        ld a,(at_cur+1)
+        call print_str
+        ld hl,s_spieler
+        ld b,18
+        ld c,9
+        ld a,(at_cur+1)
+        call print_str
+        ld a,(nplay)
+        add a,'0'
+        ld (numbuf),a
+        xor a
+        ld (numbuf+1),a
+        ld hl,numbuf
+        ld b,18
         ld c,17
         ld a,(at_cur+1)
         call print_str
@@ -2527,7 +2642,30 @@ fx_end: pop hl
 ; Stufe 8: Levelmeldung (Reihe 14: LEVEL n, Reihe 15: Name) bis der Ball startet
 ; ===========================================================================
 lvl_msg:
-        ld hl,s_level
+        ld a,(nplay)
+        cp 2
+        jr nz,lm_no2
+        ld hl,s_spieler         ; "SPIELER n" ueber der Levelmeldung
+        ld de,hudbuf
+lm_c:   ld a,(hl)
+        or a
+        jr z,lm_d
+        ld (de),a
+        inc hl
+        inc de
+        jr lm_c
+lm_d:   ld a,(cur)
+        add a,'1'
+        ld (de),a
+        inc de
+        xor a
+        ld (de),a
+        ld hl,hudbuf
+        ld b,13
+        ld c,11
+        ld a,(at_cur+1)
+        call print_str
+lm_no2: ld hl,s_level
         ld b,14
         ld c,12
         ld a,(at_cur+1)
@@ -2590,7 +2728,7 @@ lvl_clear:
         pop de
         pop bc
         ret
-lc_one: ld b,14
+lc_one: ld b,13
 lc_row: ld c,8
 lc_col: ld de,tile_blank
         ld a,(at_cur)
@@ -2622,6 +2760,10 @@ s_ton:      db "TON",0
 s_tn:       db "LANGSAM",0,"NORMAL ",0,"SCHNELL",0
 s_aus:      db "AUS",0
 s_start:    db "FEUER = START",0
+s_spieler:  db "SPIELER ",0
+s_win_1:    db "SPIELER 1 GEWINNT",0
+s_win_2:    db "SPIELER 2 GEWINNT",0
+s_tie:      db "UNENTSCHIEDEN",0
 s_mark:     db ">",0
 s_nomark:   db " ",0
 
@@ -3013,6 +3155,190 @@ outro:
         jp text_both
 s_win1:     db "GRATULATION!",0
 s_win2:     db "ALLE LEVEL GESCHAFFT",0
+
+; ===========================================================================
+; Stufe 11: Zwei Spieler abwechselnd
+; ===========================================================================
+; Fuer den ruhenden Spieler liegt der Spielstand in p_ctx:
+; Steinkarte 112, bricks_left 1, Punkte 2 (BCD lo/hi), Leben 1, Level 1 = 117 Bytes
+swap_ctx:
+        ld de,p_ctx
+        ld hl,brickmap
+        ld b,112
+        call xs
+        ld hl,bricks_left
+        ld b,1
+        call xs
+        ld hl,scorel
+        ld b,2
+        call xs
+        ld hl,lives
+        ld b,1
+        call xs
+        ld hl,level
+        ld b,1
+xs:     ld a,(de)
+        ld c,(hl)
+        ld (hl),a
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        djnz xs
+        ret
+
+; nach dem Verlust: anderer Spieler ist dran
+ev_switch:
+        call swap_ctx
+        ld a,(cur)
+        xor 1
+        ld (cur),a
+        xor a
+        ld (bstate),a
+        ld (spd),a
+        ld (balhits),a
+        ld a,1
+        ld (lvlmsg),a
+        jp draw_all
+
+; Feuer (Joystick 1 Taste 0, zu zweit auch Joystick 2 Taste 5) -> A = 0/1
+get_fire:
+        ld a,0xEF
+        in a,(0xFE)
+        cpl
+        and 1
+        ld c,a
+        ld a,(nplay)
+        cp 2
+        ld a,c
+        ret nz
+        ld a,0xF7
+        in a,(0xFE)
+        cpl
+        and 0x10
+        ld a,c
+        ret z
+        ld a,1
+        ret
+
+; Kopfzeile zu zweit: ">P1 0000 L3     P2 0000 L3" (aktiver Spieler mit >)
+hud2_build:
+        push ix
+        ld hl,hudbuf
+        ld de,hudbuf+1
+        ld bc,31
+        ld (hl),' '
+        ldir
+        xor a
+        ld (hudbuf+32),a
+        ld ix,hudbuf
+        xor a
+        call hb_pl
+        ld ix,hudbuf+16
+        ld a,1
+        call hb_pl
+        pop ix
+        ret
+hb_pl:  ld c,a
+        ld a,(cur)
+        cp c
+        ld a,' '
+        jr nz,hb_nm
+        ld a,'>'
+hb_nm:  ld (ix+0),a
+        ld (ix+1),'P'
+        ld a,c
+        add a,'1'
+        ld (ix+2),a
+        ld a,(cur)
+        cp c
+        jr z,hb_live
+        ld hl,(p_ctx+113)
+        ld a,(p_ctx+115)
+        jr hb_go
+hb_live:
+        ld hl,(scorel)
+        ld a,(lives)
+hb_go:  ld b,a
+        ld a,h
+        rrca
+        rrca
+        rrca
+        rrca
+        and 15
+        add a,'0'
+        ld (ix+4),a
+        ld a,h
+        and 15
+        add a,'0'
+        ld (ix+5),a
+        ld a,l
+        rrca
+        rrca
+        rrca
+        rrca
+        and 15
+        add a,'0'
+        ld (ix+6),a
+        ld a,l
+        and 15
+        add a,'0'
+        ld (ix+7),a
+        ld (ix+9),'L'
+        ld a,b
+        add a,'0'
+        ld (ix+10),a
+        ret
+hud2_draw:
+        call hud2_build
+hud2_print:
+        ld hl,hudbuf
+        ld bc,0
+        ld a,(at_cur+1)
+        jp print_str
+hud2_both:
+        call hud2_build
+        ld a,0x40
+        ld (dbase),a
+        ld a,0x58
+        ld (abase),a
+        call hud2_print
+        ld a,0xC0
+        ld (dbase),a
+        ld a,0xD8
+        ld (abase),a
+        call hud2_print
+        xor a
+        ld (hidirty),a
+        ret
+
+; Sieger am Spielende (nur zu zweit)
+winner_text:
+        ld a,(nplay)
+        cp 2
+        ret nz
+        ld hl,(p_ctx+113)       ; Punkte des anderen
+        ld de,(scorel)          ; Punkte des aktiven
+        or a
+        sbc hl,de
+        jr z,wt_tie
+        ld a,(cur)
+        jr c,wt_p               ; anderer hat weniger: aktiver gewinnt
+        xor 1
+wt_p:   or a
+        ld hl,s_win_1
+        jr z,wt_pr
+        ld hl,s_win_2
+wt_pr:  ld b,13
+        ld c,7
+        jp text_both
+wt_tie: ld hl,s_tie
+        ld b,13
+        ld c,9
+        jp text_both
+
+p_ctx:  ds 117
+hudbuf: ds 34
 
         include "caps.inc"
 
