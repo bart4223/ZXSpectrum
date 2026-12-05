@@ -84,7 +84,7 @@ Das Menü bekommt eine Zeile „1 oder 2 Spieler“.
 Der Aufwand ist moderat: Spielzustand pro Spieler sichern und wiederherstellen.
 
 - 4.Meilenstein
-- State: InProgress
+- State: Done
 
 ## Technische Risiken
 
