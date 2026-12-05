@@ -76,8 +76,7 @@ ULAplus-Farbverläufe, Todesblitz über die Spielfläche, Abspann, Zeitmessung (
 - 3.Meilenstein
 - State: InProgress
 
-** Stufe 11 - Zwei-Spieler-Modus **
-Abwechselnd (Hot-Seat)
+** Stufe 11 - Zwei-Spieler-Modus-Abwechselnd (Hot-Seat) **
 Jeder Spieler hat eigene Steine, eigenen Level, Punkte und Leben. Nach jedem verlorenen Leben ist der andere dran.
 Beide können denselben Joystick benutzen oder jeder seinen eigenen.
 Im Kopf stehen zwei Punktestände, und eine Meldung „SPIELER 2“ zeigt den Wechsel an.

@@ -7,7 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
-; Stufe 10: Verlustblitz (Rahmen/Waende rot, Classic: Rand), Abspann nach dem letzten Level (GRATULATION)
+; Stufe 10: Verlustblitz (Waende = grauer Rahmen kurz rot, per Attribut), Abspann nach dem letzten Level (GRATULATION)
 ; Stufe 9: Kapseln aus zerstoerten Steinen (B breit, S langsam, L Leben, M Mehrfachball), mit dem Schlaeger fangen
 ; Stufe 8: 12 Level aus levels/*.level (tools/gen_levels.py): Formen, Luecken, Stein mit 2 Treffern, Metall
 ;          (unzerstoerbar); Levelname beim Start; Level geschafft -> naechstes Level, nach dem letzten wieder Level 1
@@ -254,17 +254,13 @@ mwait:  halt
         ld a,(frame)
         cp b
         jr z,mwait
-        push af
-        push bc
-        call fl_flash           ; Palette gleich nach dem Bildinterrupt (Austastluecke)
-        pop bc
-        pop af
         sub b                   ; vergangene Bilder (normal 1) - Klang laeuft im Bildtakt weiter
         ld b,a
 mw_snd: push bc
         call snd_update
         pop bc
         djnz mw_snd
+        call fl_flash
         ld a,(gstate)
         or a
         jr z,m_play
@@ -2927,38 +2923,61 @@ pc_end: jp fx_pu
 ; ===========================================================================
 ; Stufe 10: Verlustblitz, Abspann
 ; ===========================================================================
-FLASH_N     equ 12
+FLASH_N     equ 7
 
-; je Bild: Palette-Eintrag 32 (Waende = grauer Rahmen) rot -> grau; ohne ULAplus der Rand
+; Verlustblitz ueber die Attribute: Waende (grauer Rahmen) in beiden Puffern kurz rot (Brick-Reihe 1), dann zurueck
+; (Palette- und Randblitz hinterliessen auf dem Geraet Flecken bzw. waren unsichtbar)
 fl_flash:
         ld a,(flashc)
         or a
         ret z
         dec a
         ld (flashc),a
-        ld e,a
-        ld d,0
-        ld a,(mode_plus)
-        or a
-        jr z,ff_cls
-        ld hl,flash_tab
-        add hl,de
-        ld e,(hl)
-        ld bc,0xBF3B
-        ld a,32                 ; Palette 32 = Wandfarbe (grauer Rahmen)
-        out (c),a
-        ld bc,0xFF3B
+        jr z,ff_off
+        cp FLASH_N-1
+        ret nz
+        ld a,(at_cur+3)         ; rot
+        jr wall_attr
+ff_off: ld a,(at_cur+2)         ; Wandfarbe
+; A = Attribut fuer Kopfwand (Zeile 1) und Seitenwaende (Zeilen 2..23) in beiden Puffern
+wall_attr:
+        ld c,a
+        ld hl,0x5800+32
+        ld de,0xD800+32
+        ld b,32
+wa_top: ld (hl),c
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        djnz wa_top
+        ld b,22
+wa_row: ld (hl),c               ; Spalte 0
+        ld a,c
+        ld (de),a
+        inc hl
+        inc de
+        ld (hl),c               ; Spalte 1
+        ld (de),a
+        inc hl
+        inc de
+        ld a,l
+        add a,28
+        ld l,a
         ld a,e
-        out (c),a
+        add a,28
+        ld e,a
+        ld a,c                  ; Spalte 30 und 31 (HL steht auf Spalte 2, +28 = Spalte 30)
+        ld (hl),c
+        ld (de),a
+        inc hl
+        inc de
+        ld (hl),c
+        ld (de),a
+        inc hl
+        inc de
+        djnz wa_row
         ret
-ff_cls: ld a,e
-        or a
-        jr z,ff_bord
-        ld a,2                  ; rot
-ff_bord:
-        out (0xFE),a
-        ret
-flash_tab: db 0x92,0x92,0x76,0x75,0x75,0x55,0x59,0x39,0x39,0x38,0x1C,0x1C
 
 ; Abspann: alle Level geschafft
 outro:
