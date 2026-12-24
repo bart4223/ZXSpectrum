@@ -7,6 +7,7 @@
 ; Stufe 3: Schlaegerabprall, 8 Zonen (je 4 px) bestimmen Winkel, Mindest-Vertikaltempo 1,0
 ; Stufe 5: Spielablauf: 3 Leben, Rekord (je Sitzung), Level geschafft -> Steine neu, Spielende
 ;          (Feuer = neues Spiel), Pause (P), Ballbeschleunigung (4./12. Treffer, rote/orange Reihe)
+; Stufe 11b: zu zweit wird nur der Joystick des gerade aktiven Spielers abgefragt (Spieler 1 = Joy 1, Spieler 2 = Joy 2)
 ; Stufe 11: Zwei Spieler abwechselnd (Hot-Seat): Menuezeile SPIELER 1/2, je Spieler eigenes Brett/Level/Punkte/Leben,
 ;           Wechsel nach jedem verlorenen Leben, Joystick 2 (Tasten 1/2/5) zusaetzlich, Sieger am Ende
 ; Stufe 10: Verlustblitz (Waende = grauer Rahmen kurz rot, per Attribut), Abspann nach dem letzten Level (GRATULATION)
@@ -846,23 +847,8 @@ fl_noball:
 
 ; Sinclair IF2 Joystick 1: Taste 6 = links (Bit 4), 7 = rechts (Bit 3) an Port 0xEFFE
 read_input:
-        ld a,0xEF
-        in a,(0xFE)
-        cpl
-        ld b,a
-        ld a,(nplay)
-        cp 2
-        jr nz,ri_j1
-        ld a,0xF7               ; zu zweit zusaetzlich Joystick 2: Taste 1 links, 2 rechts
-        in a,(0xFE)
-        cpl
-        ld c,a
-        bit 0,c
-        jr z,ri_j2a
-        set 4,b
-ri_j2a: bit 1,c
-        jr z,ri_j1
-        set 3,b
+        jp ri_new               ; Joystick-Abfrage nach Spieler (siehe ri_new am Codeende)
+        ds 28                   ; Rest der alten Abfrage (Platzhalter, damit die Adressen gleich bleiben)
 ri_j1:
         bit 4,b
         jr z,ri_noleft
@@ -3201,25 +3187,10 @@ ev_switch:
         ld (lvlmsg),a
         jp draw_all
 
-; Feuer (Joystick 1 Taste 0, zu zweit auch Joystick 2 Taste 5) -> A = 0/1
+; Feuer: siehe gf_new am Codeende (nur der Joystick des aktiven Spielers)
 get_fire:
-        ld a,0xEF
-        in a,(0xFE)
-        cpl
-        and 1
-        ld c,a
-        ld a,(nplay)
-        cp 2
-        ld a,c
-        ret nz
-        ld a,0xF7
-        in a,(0xFE)
-        cpl
-        and 0x10
-        ld a,c
-        ret z
-        ld a,1
-        ret
+        jp gf_new
+        ds 24
 
 ; Kopfzeile zu zweit: ">P1 0000 L3     P2 0000 L3" (aktiver Spieler mit >)
 hud2_build:
@@ -3341,6 +3312,51 @@ p_ctx:  ds 117
 hudbuf: ds 34
 
         include "caps.inc"
+
+; --- Stufe 11b: Joystick nach aktivem Spieler ------------------------------
+; Spieler 1 (oder Einzelspieler): Joystick 1 (Taste 6 links, 7 rechts, 0 Feuer)
+; Spieler 2 (nur zu zweit):       Joystick 2 (Taste 1 links, 2 rechts, 5 Feuer)
+ri_new: ld a,(nplay)
+        cp 2
+        jr nz,ri_n1
+        ld a,(cur)
+        or a
+        jr z,ri_n1
+        ld a,0xF7
+        in a,(0xFE)
+        cpl
+        ld c,a
+        ld b,0
+        bit 0,c
+        jr z,ri_n2
+        set 4,b
+ri_n2:  bit 1,c
+        jr z,ri_n3
+        set 3,b
+ri_n3:  jp ri_j1
+ri_n1:  ld a,0xEF
+        in a,(0xFE)
+        cpl
+        ld b,a
+        jp ri_j1
+gf_new: ld a,(nplay)
+        cp 2
+        jr nz,gf_1
+        ld a,(cur)
+        or a
+        jr z,gf_1
+        ld a,0xF7
+        in a,(0xFE)
+        cpl
+        and 0x10
+        ret z
+        ld a,1
+        ret
+gf_1:   ld a,0xEF
+        in a,(0xFE)
+        cpl
+        and 1
+        ret
 
 code_end:
         end start
